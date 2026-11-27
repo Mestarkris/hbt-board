@@ -1,0 +1,67 @@
+{
+  "parameters": {
+    "cloud_model": {
+      "defaultValue": {
+        "value": "gemini-3.8-flash"
+      },
+      "description": "Cloud Gemini model used when a request runs in the cloud.",
+      "valueType": "STRING"
+    },
+    "on_device_languages": {
+      "defaultValue": {
+        "value": "en,es,ja"
+      },
+      "description": "Comma-separated language codes the on-device model (Gemini Nano) handles. Others route to the cloud.",
+      "valueType": "STRING"
+    },
+    "enabled_languages": {
+      "defaultValue": {
+        "value": "en,es,ja,fr,pt,ar,hi,zh,de,sw,yo,ha,ig,pcm,am,tl"
+      },
+      "description": "Comma-separated language codes offered in the language picker.",
+      "valueType": "STRING"
+    },
+    "inference_mode": {
+      "defaultValue": {
+        "value": "prefer_on_device"
+      },
+      "description": "prefer_on_device | only_on_device | prefer_in_cloud | only_in_cloud for bedside sentences.",
+      "valueType": "STRING"
+    },
+    "compose_prompt": {
+      "defaultValue": {
+        "value": "You help a hospital patient who cannot speak. They tapped picture tiles to say something. Turn the taps into short, natural first-person sentences the patient would say to a nurse. Never add symptoms, facts or requests the patient did not tap. Keep each sentence under 20 words. Give three different phrasings: plain, polite and most urgent."
+      },
+      "description": "Instruction for turning tile taps into sentences.",
+      "valueType": "STRING"
+    },
+    "handover_prompt": {
+      "defaultValue": {
+        "value": "You are writing a nursing shift handover note from a patient's bedside communication log. Summarise what the patient asked for or reported, what was answered, and anything still open. Use short bullet points. Flag pain scores and breathing complaints first. Do not invent clinical facts."
+      },
+      "description": "Instruction for the shift handover summary.",
+      "valueType": "STRING"
+    },
+    "urgent_pain_level": {
+      "defaultValue": {
+        "value": "8"
+      },
+      "description": "Pain score at or above which a message is flagged urgent.",
+      "valueType": "NUMBER"
+    },
+    "scan_interval_s": {
+      "defaultValue": {
+        "value": "1.6"
+      },
+      "description": "Seconds between highlight steps in switch-scanning mode.",
+      "valueType": "NUMBER"
+    },
+    "ward_banner": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "Optional text shown under the bed name, e.g. the ward name.",
+      "valueType": "STRING"
+    }
+  }
+}

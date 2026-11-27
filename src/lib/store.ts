@@ -1,0 +1,225 @@
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+} from "firebase/firestore";
+import type { AISource } from "./ai";
+import { ensureUser, firebaseEnabled, firestore } from "./firebase";
+
+export type Role = "patient" | "nurse" | "family";
+export type Status = "new" | "seen" | "coming" | "done";
+
+export interface Board {
+  code: string;
+  bedLabel: string;
+  patientName: string; // first name or nickname only; optional
+  patientLang: string;
+  staffLang: string;
+  createdAt: number;
+}
+
+export interface Message {
+  id: string;
+  author: Role;
+  authorName?: string;
+  original: string;
+  originalLang: string;
+  translated: string;
+  translatedLang: string;
+  urgent: boolean;
+  source: AISource;
+  routeReason: string;
+  taps?: string[];
+  status: Status;
+  createdAt: number;
+}
+
+export type NewMessage = Omit<Message, "id" | "createdAt" | "status">;
+
+export interface Store {
+  createBoard(b: Omit<Board, "code" | "createdAt">): Promise<Board>;
+  joinBoard(code: string, role: Role): Promise<Board | null>;
+  watchBoard(code: string, cb: (b: Board | null) => void): () => void;
+  updateBoard(code: string, patch: Partial<Board>): Promise<void>;
+  watchMessages(code: string, cb: (m: Message[]) => void): () => void;
+  addMessage(code: string, m: NewMessage): Promise<void>;
+  setStatus(code: string, id: string, status: Status): Promise<void>;
+}
+
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export function newCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
+}
+
+export function normaliseCode(input: string): string {
+  return input.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+}
+
+// ---------- Firestore ----------
+
+const firestoreStore: Store = {
+  async createBoard(b) {
+    const user = await ensureUser();
+    const board: Board = { ...b, code: newCode(), createdAt: Date.now() };
+    await setDoc(doc(firestore(), "boards", board.code), {
+      ...board,
+      createdAt: serverTimestamp(),
+      members: { [user!.uid]: "patient" },
+    });
+    return board;
+  },
+  async joinBoard(code, role) {
+    const user = await ensureUser();
+    const ref = doc(firestore(), "boards", code);
+    // Add ourselves to the member list first; security rules allow a signed-in user to
+    // add only their own uid, and only to a board whose (unguessable) code they know.
+    try {
+      await updateDoc(ref, { [`members.${user!.uid}`]: role });
+    } catch {
+      return null;
+    }
+    const snap = await getDoc(ref);
+    return snap.exists() ? fromBoardDoc(snap.id, snap.data()) : null;
+  },
+  watchBoard(code, cb) {
+    return onSnapshot(
+      doc(firestore(), "boards", code),
+      (snap) => cb(snap.exists() ? fromBoardDoc(snap.id, snap.data()) : null),
+      () => cb(null),
+    );
+  },
+  async updateBoard(code, patch) {
+    await updateDoc(doc(firestore(), "boards", code), patch);
+  },
+  watchMessages(code, cb) {
+    const q = query(collection(firestore(), "boards", code, "messages"), orderBy("createdAt", "asc"), limit(300));
+    return onSnapshot(q, { includeMetadataChanges: false }, (snap) =>
+      cb(snap.docs.map((d) => fromMessageDoc(d.id, d.data()))),
+    );
+  },
+  async addMessage(code, m) {
+    await ensureUser();
+    // Not awaited on purpose: with the persistent cache the write lands locally at once
+    // and syncs later, so the bedside never waits on hospital Wi-Fi.
+    void addDoc(collection(firestore(), "boards", code, "messages"), {
+      ...stripUndefined(m),
+      status: "new",
+      createdAt: serverTimestamp(),
+    });
+  },
+  async setStatus(code, id, status) {
+    void updateDoc(doc(firestore(), "boards", code, "messages", id), { status });
+  },
+};
+
+function toMillis(v: unknown): number {
+  if (v instanceof Timestamp) return v.toMillis();
+  if (typeof v === "number") return v;
+  return Date.now(); // pending server timestamp
+}
+
+function fromBoardDoc(id: string, d: Record<string, unknown>): Board {
+  return {
+    code: id,
+    bedLabel: String(d.bedLabel ?? ""),
+    patientName: String(d.patientName ?? ""),
+    patientLang: String(d.patientLang ?? "en"),
+    staffLang: String(d.staffLang ?? "en"),
+    createdAt: toMillis(d.createdAt),
+  };
+}
+
+function fromMessageDoc(id: string, d: Record<string, unknown>): Message {
+  return { ...(d as unknown as Message), id, createdAt: toMillis(d.createdAt) };
+}
+
+function stripUndefined<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+
+// ---------- Demo mode: this browser only, synced across tabs ----------
+
+const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("hbt-board") : null;
+const bump = (code: string) => channel?.postMessage(code);
+
+function read<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function write(key: string, v: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    /* storage full or blocked: the session still works in memory */
+  }
+}
+
+function subscribe(code: string, fire: () => void): () => void {
+  fire();
+  const onMsg = (e: MessageEvent) => e.data === code && fire();
+  const onStorage = (e: StorageEvent) => e.key?.endsWith(code) && fire();
+  channel?.addEventListener("message", onMsg);
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(`hbt:${code}`, fire);
+  return () => {
+    channel?.removeEventListener("message", onMsg);
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(`hbt:${code}`, fire);
+  };
+}
+const localBump = (code: string) => {
+  bump(code);
+  window.dispatchEvent(new Event(`hbt:${code}`));
+};
+
+const localStore: Store = {
+  async createBoard(b) {
+    const board: Board = { ...b, code: newCode(), createdAt: Date.now() };
+    write(`hbt:board:${board.code}`, board);
+    return board;
+  },
+  async joinBoard(code) {
+    return read<Board | null>(`hbt:board:${code}`, null);
+  },
+  watchBoard(code, cb) {
+    return subscribe(code, () => cb(read<Board | null>(`hbt:board:${code}`, null)));
+  },
+  async updateBoard(code, patch) {
+    const b = read<Board | null>(`hbt:board:${code}`, null);
+    if (b) write(`hbt:board:${code}`, { ...b, ...patch });
+    localBump(code);
+  },
+  watchMessages(code, cb) {
+    return subscribe(code, () => cb(read<Message[]>(`hbt:msgs:${code}`, [])));
+  },
+  async addMessage(code, m) {
+    const list = read<Message[]>(`hbt:msgs:${code}`, []);
+    list.push({ ...m, id: crypto.randomUUID(), status: "new", createdAt: Date.now() });
+    write(`hbt:msgs:${code}`, list.slice(-300));
+    localBump(code);
+  },
+  async setStatus(code, id, status) {
+    const list = read<Message[]>(`hbt:msgs:${code}`, []);
+    write(
+      `hbt:msgs:${code}`,
+      list.map((m) => (m.id === id ? { ...m, status } : m)),
+    );
+    localBump(code);
+  },
+};
+
+export const store: Store = firebaseEnabled ? firestoreStore : localStore;

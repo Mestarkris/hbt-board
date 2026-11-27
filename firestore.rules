@@ -1,0 +1,63 @@
+rules_version = '2';
+
+// HBT Board security rules.
+// A board is shared by knowing its unguessable six-letter code. A signed-in (anonymous)
+// user can add ONLY themselves to a board's member list, and only members can read or
+// write its messages. Messages can't be edited or deleted, except their status.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function board(code) {
+      return get(/databases/$(database)/documents/boards/$(code));
+    }
+    function isMember(code) {
+      return signedIn() && request.auth.uid in board(code).data.members;
+    }
+    function validRole(r) {
+      return r in ['patient', 'nurse', 'family'];
+    }
+
+    match /boards/{code} {
+      allow create: if signedIn()
+        && code.matches('^[A-Z2-9]{6}$')
+        && request.resource.data.members.keys().hasOnly([request.auth.uid])
+        && validRole(request.resource.data.members[request.auth.uid])
+        && request.resource.data.bedLabel is string && request.resource.data.bedLabel.size() <= 60
+        && request.resource.data.patientName is string && request.resource.data.patientName.size() <= 40
+        && request.resource.data.patientLang is string && request.resource.data.staffLang is string;
+
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow update: if signedIn() && (
+        // a member edits board details, but not the member list
+        (request.auth.uid in resource.data.members
+          && request.resource.data.members == resource.data.members
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang']))
+        ||
+        // anyone who knows the code adds (or updates) only their own membership
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
+          && validRole(request.resource.data.members[request.auth.uid]))
+      );
+
+      allow delete: if false;
+
+      match /messages/{id} {
+        allow read: if isMember(code);
+        allow create: if isMember(code)
+          && validRole(request.resource.data.author)
+          && request.resource.data.original is string && request.resource.data.original.size() <= 2000
+          && request.resource.data.translated is string && request.resource.data.translated.size() <= 2000
+          && request.resource.data.urgent is bool
+          && request.resource.data.status == 'new'
+          && request.resource.data.createdAt == request.time;
+        allow update: if isMember(code)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['new', 'seen', 'coming', 'done'];
+        allow delete: if false;
+      }
+    }
+  }
+}

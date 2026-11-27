@@ -1,0 +1,279 @@
+import {
+  getAI,
+  getGenerativeModel,
+  GoogleAIBackend,
+  InferenceMode,
+  Schema,
+  type GenerativeModel,
+} from "firebase/ai";
+import { composeOffline } from "./compose-offline";
+import { currentSettings, firebaseApp, firebaseEnabled } from "./firebase";
+import { lang } from "./languages";
+import type { Tile } from "./vocabulary";
+
+/** Where a piece of AI work actually ran. Shown to staff as a small badge on every message. */
+export type AISource = "on_device" | "in_cloud" | "offline";
+
+export interface Route {
+  /** What we asked Firebase AI Logic to do. */
+  mode: InferenceMode;
+  /** One-line, human-readable reason, shown in the UI and the demo. */
+  reason: string;
+}
+
+export interface Phrasing {
+  patient: string; // in the patient's language
+  staff: string; // in the staff language
+}
+
+export interface ComposeResult {
+  options: Phrasing[];
+  urgent: boolean;
+  source: AISource;
+  route: Route;
+}
+
+// ---------- Routing: the heart of the hybrid design ----------
+
+/**
+ * Decide where a request should run.
+ * - Private bedside sentences stay on-device whenever the on-device model supports
+ *   both languages: fast, free, works with no Wi-Fi, and nothing leaves the bedside.
+ * - Languages the on-device model doesn't handle well (Remote Config decides which)
+ *   go to the cloud, so a Yoruba or Amharic speaker is never left out.
+ * - Whole-shift handover summaries prefer the cloud: long context, nobody is waiting at
+ *   the bedside, and quality matters more than latency.
+ */
+export function routeFor(task: "compose" | "reply" | "handover", langs: string[]): Route {
+  const s = currentSettings();
+  if (task === "handover") {
+    return { mode: InferenceMode.PREFER_IN_CLOUD, reason: "Handover reads a whole shift, so it prefers the larger cloud model" };
+  }
+  const unsupported = langs.filter((l) => !s.on_device_languages.includes(l));
+  if (unsupported.length) {
+    const names = unsupported.map((l) => lang(l).name).join(" and ");
+    return { mode: InferenceMode.ONLY_IN_CLOUD, reason: `${names} isn't supported on-device yet, so this runs in the cloud` };
+  }
+  const mode = (Object.values(InferenceMode) as string[]).includes(s.inference_mode)
+    ? (s.inference_mode as InferenceMode)
+    : InferenceMode.PREFER_ON_DEVICE;
+  return { mode, reason: "Runs privately on this device when available, with cloud as backup" };
+}
+
+// ---------- Models ----------
+
+const composeSchema = Schema.object({
+  properties: {
+    options: Schema.array({
+      items: Schema.object({
+        properties: { patient: Schema.string(), staff: Schema.string() },
+      }),
+    }),
+    urgent: Schema.boolean(),
+  },
+});
+
+// The same contract as a plain JSON Schema, for Chrome's on-device responseConstraint.
+const composeJsonSchema = {
+  type: "object",
+  properties: {
+    options: {
+      type: "array",
+      minItems: 1,
+      maxItems: 3,
+      items: {
+        type: "object",
+        properties: { patient: { type: "string" }, staff: { type: "string" } },
+        required: ["patient", "staff"],
+      },
+    },
+    urgent: { type: "boolean" },
+  },
+  required: ["options", "urgent"],
+};
+
+const cache = new Map<string, GenerativeModel>();
+
+function model(route: Route, langs: string[], json: boolean): GenerativeModel {
+  const s = currentSettings();
+  const key = [route.mode, s.cloud_model, json, ...langs].join("|");
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const ai = getAI(firebaseApp(), { backend: new GoogleAIBackend() });
+  const onDeviceLangs = langs.filter((l) => s.on_device_languages.includes(l));
+  const m = getGenerativeModel(ai, {
+    mode: route.mode,
+    inCloudParams: {
+      model: s.cloud_model,
+      generationConfig: json
+        ? { responseMimeType: "application/json", responseSchema: composeSchema, temperature: 0.4 }
+        : { temperature: 0.3 },
+    },
+    onDeviceParams: {
+      createOptions: {
+        expectedInputs: [{ type: "text", languages: ["en", ...onDeviceLangs] }],
+        expectedOutputs: [{ type: "text", languages: onDeviceLangs.length ? onDeviceLangs : ["en"] }],
+      },
+      promptOptions: json ? { responseConstraint: composeJsonSchema } : undefined,
+    },
+  });
+  cache.set(key, m);
+  return m;
+}
+
+/**
+ * Start downloading the on-device model after a user gesture (Chrome requires one).
+ * Progress is reported 0–1. Resolves immediately when there's nothing to download.
+ */
+export async function warmOnDevice(onProgress?: (p: number) => void): Promise<boolean> {
+  if (!firebaseEnabled) return false;
+  try {
+    const m = model(routeFor("compose", ["en"]), ["en"], true);
+    await m.initializeDeviceModel?.(onProgress);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Is Chrome's built-in model present in this browser at all? Used for the status badge. */
+export function hasBuiltInModel(): boolean {
+  return typeof (globalThis as { LanguageModel?: unknown }).LanguageModel !== "undefined";
+}
+
+// ---------- Tasks ----------
+
+export async function composeFromTaps(
+  taps: Tile[],
+  patientLang: string,
+  staffLang: string,
+): Promise<ComposeResult> {
+  const langs = unique([patientLang, staffLang]);
+  const route = routeFor("compose", langs);
+  const urgentByRule = taps.some((t) => t.urgent);
+  const offline = (): ComposeResult => {
+    const opts = composeOffline(taps);
+    return {
+      options: opts.map((o) => ({ patient: o, staff: o })),
+      urgent: urgentByRule,
+      source: "offline",
+      route: { ...route, reason: firebaseEnabled ? "No AI reachable right now, so the taps were joined without AI" : "Demo mode: Firebase isn't connected, so the taps were joined without AI" },
+    };
+  };
+  if (!firebaseEnabled) return offline();
+
+  const s = currentSettings();
+  const prompt = [
+    s.compose_prompt,
+    `Patient language: ${lang(patientLang).name}. Staff language: ${lang(staffLang).name}.`,
+    `For each phrasing give "patient" in ${lang(patientLang).name} and "staff" in ${lang(staffLang).name}.`,
+    `Set "urgent" to true only for breathing trouble, chest pain, suction, or pain ${s.urgent_pain_level}/10 or higher.`,
+    "Taps, in the order the patient pressed them:",
+    ...taps.map((t, i) => `${i + 1}. ${t.label}${t.kind === "body" ? "" : ` (${t.phrase})`}`),
+    "Reply with JSON only.",
+  ].join("\n");
+
+  try {
+    const res = await model(route, langs, true).generateContent(prompt);
+    const parsed = parseCompose(res.response.text());
+    if (!parsed.options.length) return offline();
+    return {
+      options: parsed.options.slice(0, 3),
+      urgent: parsed.urgent || urgentByRule,
+      source: sourceOf(res.response.inferenceSource, route),
+      route,
+    };
+  } catch (e) {
+    console.warn("[HBT] compose failed, using offline composer", e);
+    return offline();
+  }
+}
+
+/** Translate a nurse's or family member's reply into the patient's language. */
+export async function translateReply(
+  text: string,
+  fromLang: string,
+  toLang: string,
+): Promise<{ text: string; source: AISource; route: Route }> {
+  const route = routeFor("reply", unique([fromLang, toLang]));
+  if (fromLang === toLang || !firebaseEnabled) {
+    return { text, source: "offline", route: { ...route, reason: fromLang === toLang ? "Same language, no translation needed" : "Demo mode: shown as typed" } };
+  }
+  const prompt = [
+    `Translate this message from a hospital nurse or family member into ${lang(toLang).name}.`,
+    "Keep it warm, simple and short, as if read aloud to a tired patient. Reply with the translation only.",
+    "",
+    text,
+  ].join("\n");
+  try {
+    const res = await model(route, unique([fromLang, toLang]), false).generateContent(prompt);
+    return { text: res.response.text().trim() || text, source: sourceOf(res.response.inferenceSource, route), route };
+  } catch (e) {
+    console.warn("[HBT] translate failed", e);
+    return { text, source: "offline", route: { ...route, reason: "Translation unavailable offline, shown as typed" } };
+  }
+}
+
+export interface LogLine {
+  at: Date;
+  from: string;
+  text: string;
+  urgent?: boolean;
+  status?: string;
+}
+
+/** Shift handover note from the bedside log. Prefers the cloud model. */
+export async function handoverSummary(lines: LogLine[], staffLang: string): Promise<{ text: string; source: AISource }> {
+  if (!lines.length) return { text: "No messages this shift.", source: "offline" };
+  const fallback = () =>
+    lines
+      .slice(-12)
+      .map((l) => `• ${time(l.at)} ${l.from}: ${l.text}${l.urgent ? " (urgent)" : ""}${l.status ? ` [${l.status}]` : ""}`)
+      .join("\n");
+  if (!firebaseEnabled) return { text: fallback(), source: "offline" };
+  const route = routeFor("handover", [staffLang]);
+  const prompt = [
+    currentSettings().handover_prompt,
+    `Write in ${lang(staffLang).name}.`,
+    "Log:",
+    ...lines.map((l) => `${time(l.at)} | ${l.from} | ${l.text}${l.urgent ? " | URGENT" : ""}${l.status ? ` | ${l.status}` : ""}`),
+  ].join("\n");
+  try {
+    const res = await model(route, [staffLang], false).generateContent(prompt);
+    return { text: res.response.text().trim(), source: sourceOf(res.response.inferenceSource, route) };
+  } catch (e) {
+    console.warn("[HBT] handover failed", e);
+    return { text: fallback(), source: "offline" };
+  }
+}
+
+// ---------- helpers ----------
+
+function sourceOf(src: string | undefined, route: Route): AISource {
+  if (src === "in_cloud" || src === "on_device") return src;
+  return route.mode === InferenceMode.ONLY_IN_CLOUD || route.mode === InferenceMode.PREFER_IN_CLOUD ? "in_cloud" : "on_device";
+}
+
+export function parseCompose(raw: string): { options: Phrasing[]; urgent: boolean } {
+  const text = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "");
+  try {
+    const j = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    const options = Array.isArray(j.options)
+      ? j.options
+          .filter((o: unknown): o is Phrasing => !!o && typeof (o as Phrasing).patient === "string")
+          .map((o: Phrasing) => ({ patient: o.patient.trim(), staff: (o.staff || o.patient).trim() }))
+          .filter((o: Phrasing) => o.patient)
+      : [];
+    return { options, urgent: Boolean(j.urgent) };
+  } catch {
+    return { options: [], urgent: false };
+  }
+}
+
+function unique(xs: string[]): string[] {
+  return [...new Set(xs)];
+}
+
+function time(d: Date): string {
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}

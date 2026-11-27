@@ -1,0 +1,142 @@
+# HBT Board — Hospital Bedside Talk Board
+
+**Two taps, and the nurse knows.**
+
+HBT Board is a web app (installable PWA) for hospital patients who can't speak: on a ventilator, after a stroke or surgery, or too weak to talk. They tap two or three picture tiles, and **Firebase AI Logic** turns those taps into a clear sentence. The sentence is read aloud at the bedside and lands on the nurse station in the care team's language. The AI runs **on the device with Gemini Nano** whenever it can, and moves to the cloud automatically when it can't.
+
+Built for **#BuildHybridAI 2026**.
+
+---
+
+## The problem
+
+Existing ICU communication apps (VidaTalk, SmallTalk ICU, ICU Communication App, Proloquo2Go adapted for ICU and others) prove the need, but research describes communication boards as *"tedious, slow, and limited"*. Most of these apps:
+
+- use fixed phrase lists, with no way to say something new,
+- run only on iPads,
+- support English only,
+- keep nothing for the next shift, so a request made at 3 a.m. is lost at handover,
+- give family no way to follow along.
+
+## What HBT Board does differently
+
+| Gap in existing tools | HBT Board |
+|---|---|
+| Fixed phrases, slow typing | **2–3 taps → a full sentence**, with three phrasings to choose from (plain, polite, urgent) |
+| No way to say *where* or *how much* it hurts | **Tap-the-body pain map** with a 0–10 scale. Chest pain or 8+/10 is flagged urgent automatically |
+| iPad only | **Any browser**: tablet, cheap Android phone, laptop. Installs like an app (PWA) |
+| English only | **16 languages**. Common ones run on-device; Yoruba, Hausa, Igbo, Amharic and others route to the cloud |
+| Patient can't press small buttons | **Switch scanning**: row-by-row highlight for patients who can press only one switch or key |
+| Lost at shift change | **Shared care log** in Firestore plus an **AI shift-handover note** |
+| Nurse can't answer in the patient's language | Nurse replies are **translated and read aloud** at the bedside |
+| Family left out | **Family view**: follow messages and send words of comfort from anywhere |
+| Needs Wi-Fi | **Offline-first**: on-device AI and Firestore's local cache; messages sync when the connection returns |
+| Harsh at night | **Night ward** dim theme, large and huge text, high contrast, hyper-legible type |
+
+## How each Firebase product is used
+
+| Product | What it does in HBT Board |
+|---|---|
+| **Firebase AI Logic (hybrid)** | All AI: composing sentences from taps, translating replies, writing handover notes. Uses `InferenceMode.PREFER_ON_DEVICE` (Gemini Nano in Chrome) with automatic cloud fallback, `ONLY_IN_CLOUD` for languages Nano doesn't handle, and `PREFER_IN_CLOUD` for whole-shift handover summaries. Structured JSON output on both paths (`responseSchema` in the cloud, `responseConstraint` on-device). |
+| **App Check** | reCAPTCHA Enterprise attestation on every AI Logic, Firestore and Remote Config call, so nobody can drain the AI quota from outside the app. |
+| **Authentication** | Anonymous sign-in: no account or password for a patient who can't speak. The anonymous uid is what security rules use to scope each board. |
+| **Cloud Firestore** | Boards and messages, synced in real time between bedside, nurse station and family. Persistent local cache keeps the bedside working offline. Security rules: only members of a board can read it; you can add only yourself; messages can't be edited or deleted. |
+| **Remote Config** | Ward settings changed live without a redeploy: cloud model name, which languages run on-device, inference mode, the AI prompts, urgent pain threshold, switch-scanning speed and ward banner. |
+| **Hosting** | Serves the PWA. |
+
+### The hybrid routing rule (`src/lib/ai.ts → routeFor`)
+
+```
+compose / reply:
+  both languages in Remote Config "on_device_languages"?  → PREFER_ON_DEVICE (Gemini Nano, cloud backup)
+  otherwise                                               → ONLY_IN_CLOUD    ("Yoruba isn't supported on-device yet")
+handover note:                                            → PREFER_IN_CLOUD  (long context, nobody waiting)
+no AI reachable at all:                                   → offline composer that only joins the tapped phrases
+```
+
+Every message records **where its AI ran** (`on_device`, `in_cloud`, `offline`, taken from `response.inferenceSource`) and **why**, and shows a badge on screen. The hybrid behaviour is visible, not hidden.
+
+### Architecture
+
+```
+ Bedside tablet (patient)            Nurse station                 Family (anywhere)
+ ┌─────────────────────┐           ┌──────────────────┐          ┌─────────────────┐
+ │ tiles · pain map    │           │ all beds, urgent │          │ follow + send   │
+ │ switch scanning     │           │ first, chime     │          │ kind messages   │
+ │        │            │           │ reply · handover │          └────────┬────────┘
+ │  Firebase AI Logic  │           └────────┬─────────┘                   │
+ │  ├─ Gemini Nano ◄── on-device, private   │                              │
+ │  └─ Gemini cloud ◄─ rare languages / fallback                           │
+ └────────┬────────────┘                    │                              │
+          └──────── Firestore (offline cache, real-time) ◄─────────────────┘
+               App Check on every call · Anonymous Auth · Remote Config
+```
+
+---
+
+## Run it
+
+### Demo mode (no Firebase needed)
+
+```bash
+npm install
+npm run dev
+```
+
+With no Firebase config, HBT Board runs in **Demo mode**: data stays in this browser and syncs between tabs, and sentences use the offline composer. Open the bedside board in one tab and the nurse station in another to see live sync.
+
+### Full mode with Firebase
+
+1. **Create a Firebase project** at console.firebase.google.com and add a **Web app**.
+2. **Firebase AI Logic**: open *AI Logic* in the console, click *Get started* and choose the **Gemini Developer API**.
+3. **Authentication**: under *Sign-in method*, enable **Anonymous**.
+4. **Firestore**: create a database in production mode.
+5. **App Check**: register the web app with **reCAPTCHA Enterprise** and copy the site key. Turn on *Enforce* for Firebase AI Logic once it works. For local development, set `VITE_APPCHECK_DEBUG=true` and register the debug token printed in the console.
+6. **Config**: copy `.env.example` to `.env.local` and fill in the values.
+7. **Deploy rules, Remote Config and hosting:**
+
+   ```bash
+   npm i -g firebase-tools
+   firebase login
+   cp .firebaserc.example .firebaserc   # then set your project id
+   npm run build
+   firebase deploy --only firestore:rules,remoteconfig,hosting
+   ```
+
+### Getting Gemini Nano on-device
+
+On-device inference needs **desktop Chrome** with the built-in Prompt API available; see the Firebase guide [Build hybrid experiences in web apps](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started). HBT Board starts the model download on the first tap (Chrome requires a user gesture) and shows the progress in the header. On phones and other browsers it falls back to cloud Gemini automatically, so the app always works.
+
+## Accessibility
+
+- Atkinson Hyperlegible Next, designed by the Braille Institute for low-vision readers
+- Tiles at least 7rem tall; three text sizes; high-contrast and night themes
+- Full keyboard use and visible focus; row-column switch scanning (space or enter selects, escape steps back)
+- Every sentence can be read aloud; replies are spoken automatically in the patient's language
+- `prefers-reduced-motion` respected
+
+## Safety and privacy
+
+- HBT Board is a communication aid, **not a medical device**. It doesn't diagnose, and the AI is instructed never to add symptoms the patient didn't tap.
+- Urgency is flagged by fixed rules (breathing, chest pain, suction, high pain scores) as well as by the AI, so a model mistake can't hide an emergency.
+- No full names or hospital numbers are needed. Board codes are random and unguessable.
+- Bedside sentences stay on the device when Gemini Nano is available.
+
+## Project structure
+
+```
+src/lib/ai.ts               hybrid routing + all Firebase AI Logic calls
+src/lib/firebase.ts         App Check, Anonymous Auth, Firestore cache, Remote Config
+src/lib/store.ts            Firestore data layer (and Demo-mode local store)
+src/lib/vocabulary.ts       tiles, body parts, pain → urgency rules
+src/screens/Bedside.tsx     patient board, sentence strip, suggestions, call light
+src/screens/Station.tsx     nurse station, replies, shift handover
+src/screens/FamilyView.tsx  family follow-along
+src/characters/             2D cast: Amara (patient), Nurse Sam, Mama Ngozi
+firestore.rules             security rules
+remoteconfig.template.json  live ward settings
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

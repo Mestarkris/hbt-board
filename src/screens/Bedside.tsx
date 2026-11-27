@@ -1,0 +1,384 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Patient } from "../characters/Characters";
+import { BodyMap } from "../components/BodyMap";
+import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } from "../components/common";
+import { composeFromTaps, hasBuiltInModel, warmOnDevice, type ComposeResult } from "../lib/ai";
+import { speak, usePrefs } from "../lib/device";
+import { firebaseEnabled } from "../lib/firebase";
+import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
+import { RTL } from "../lib/languages";
+import { store, type Board, type Message } from "../lib/store";
+import { CATEGORIES, QUICK, type Tile } from "../lib/vocabulary";
+
+type TabId = (typeof CATEGORIES)[number]["id"] | "pain";
+const MAX_TAPS = 6;
+
+export function Bedside({ code }: { code: string }) {
+  const joined = useJoin(code, "patient");
+  const { board, loading } = useBoard(joined === "ok" ? code : undefined);
+  if (joined === "missing" || (!loading && !board)) {
+    return <Missing code={code} />;
+  }
+  if (!board) return <div className="thinking">Opening the board…</div>;
+  return <BedsideBoard board={board} />;
+}
+
+function Missing({ code }: { code: string }) {
+  return (
+    <main className="page empty-state">
+      <Patient size={220} mood="worried" />
+      <h1 style={{ fontSize: "1.6rem" }}>No board with code {code}</h1>
+      <p>Check the six-letter code, or set up a new bedside board.</p>
+      <a className="btn btn-primary" href="#/setup">
+        Set up a board
+      </a>
+    </main>
+  );
+}
+
+function BedsideBoard({ board }: { board: Board }) {
+  const settings = useWardSettings();
+  const [prefs, setPrefs] = usePrefs();
+  const messages = useMessages(board.code);
+  const [tab, setTab] = useState<TabId>("need");
+  const [taps, setTaps] = useState<Tile[]>([]);
+  const [sheet, setSheet] = useState<null | { loading: true } | { loading: false; result: ComposeResult }>(null);
+  const [chosen, setChosen] = useState(0);
+  const [sent, setSent] = useState<null | { text: string; urgent: boolean }>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [warm, setWarm] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const dir = RTL.has(board.patientLang) ? "rtl" : "ltr";
+
+  useScanner(prefs.scanning && !drawer, settings.scan_interval_s * 1000, rootRef);
+
+  // Download Gemini Nano on the first tap (Chrome requires a user gesture).
+  const warmed = useRef(false);
+  function warmOnce() {
+    if (warmed.current || !firebaseEnabled || !hasBuiltInModel()) return;
+    warmed.current = true;
+    void warmOnDevice((p) => setWarm(p < 1 ? p : null)).then(() => setWarm(null));
+  }
+
+  function add(t: Tile) {
+    warmOnce();
+    setTaps((old) => (old.length >= MAX_TAPS ? old : [...old, t]));
+  }
+  function toggle(t: Tile) {
+    warmOnce();
+    setTaps((old) => (old.some((x) => x.id === t.id) ? old.filter((x) => x.id !== t.id) : old.length >= MAX_TAPS ? old : [...old, t]));
+  }
+
+  async function compose() {
+    if (!taps.length) return;
+    setSheet({ loading: true });
+    setChosen(0);
+    const result = await composeFromTaps(taps, board.patientLang, board.staffLang);
+    setSheet({ loading: false, result });
+    if (prefs.speakAloud) speak(result.options[0]?.patient ?? "", board.patientLang);
+  }
+
+  async function send(result: ComposeResult, i: number) {
+    const o = result.options[i];
+    await store.addMessage(board.code, {
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: o.patient,
+      originalLang: board.patientLang,
+      translated: o.staff,
+      translatedLang: board.staffLang,
+      urgent: result.urgent,
+      source: result.source,
+      routeReason: result.route.reason,
+      taps: taps.map((t) => t.label),
+    });
+    setSheet(null);
+    setTaps([]);
+    setSent({ text: o.patient, urgent: result.urgent });
+    if (prefs.speakAloud) speak(o.patient, board.patientLang);
+  }
+
+  // Yes / No / Thank you: say it instantly, no AI round trip, and log it.
+  async function quick(t: Tile) {
+    warmOnce();
+    if (prefs.speakAloud) speak(t.label, "en");
+    await store.addMessage(board.code, {
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: t.phrase,
+      originalLang: "en",
+      translated: t.phrase,
+      translatedLang: "en",
+      urgent: false,
+      source: "offline",
+      routeReason: "Quick answer, sent instantly without AI",
+      taps: [t.label],
+    });
+  }
+
+  // One-tap nurse call, always available.
+  async function callNurse() {
+    await store.addMessage(board.code, {
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: "Please come to my bed.",
+      originalLang: "en",
+      translated: "Please come to my bed.",
+      translatedLang: "en",
+      urgent: true,
+      source: "offline",
+      routeReason: "Call button, sent instantly without AI",
+      taps: ["Call nurse"],
+    });
+    setSent({ text: "The nurse has been called.", urgent: true });
+  }
+
+  // Replies from the nurse station or family, newest after the patient's last message.
+  const reply = useMemo(() => latestReply(messages), [messages]);
+  const spokenReply = useRef<string | null>(null);
+  useEffect(() => {
+    if (!reply || spokenReply.current === reply.id) return;
+    const first = spokenReply.current === null;
+    spokenReply.current = reply.id;
+    if (!first && prefs.speakAloud && Date.now() - reply.createdAt < 60_000) speak(reply.translated, board.patientLang);
+  }, [reply, prefs.speakAloud, board.patientLang]);
+
+  const cat = CATEGORIES.find((c) => c.id === tab);
+  const urgentTapped = taps.some((t) => t.urgent);
+
+  return (
+    <div className={`board${prefs.scanning ? " scan-on" : ""}`} ref={rootRef} dir={dir}>
+      <header className="topbar" data-scan-group>
+        <Logo sub={false} />
+        <div className="grow">
+          <div className="who">
+            {board.bedLabel}
+            {board.patientName ? ` · ${board.patientName}` : ""}
+          </div>
+          <div className="sub">
+            {langLabel(board.patientLang)} → {langLabel(board.staffLang)}
+            {settings.ward_banner ? ` · ${settings.ward_banner}` : ""}
+            {warm !== null && ` · Preparing on-device AI ${Math.round(warm * 100)}%`}
+          </div>
+        </div>
+        <DemoBadge />
+        <button className="btn btn-sm" onClick={() => setDrawer(true)} aria-label="Display settings">
+          Display
+        </button>
+        <button className="btn btn-call" onClick={() => void callNurse()}>
+          Call nurse
+        </button>
+      </header>
+
+      <main className="board-main">
+        {reply && (
+          <div className="reply-banner" role="status" aria-live="polite">
+            <span aria-hidden="true" style={{ fontSize: "1.8rem" }}>
+              {reply.author === "family" ? "💛" : "🧑‍⚕️"}
+            </span>
+            <div className="text">
+              <span className="from">{reply.author === "family" ? reply.authorName || "Your family" : reply.authorName || "Your nurse"} says</span>
+              {reply.translated}
+            </div>
+            <button className="btn btn-sm" onClick={() => speak(reply.translated, board.patientLang)}>
+              Read again
+            </button>
+          </div>
+        )}
+
+        {prefs.scanning && <p className="scan-hint">Switch scanning is on. Press your switch or the space bar when the amber outline is on what you want.</p>}
+
+        <div className="quick" data-scan-group>
+          {QUICK.map((t) => (
+            <button key={t.id} data-id={t.id} className="tile" onClick={() => void quick(t)}>
+              <span className="pict" aria-hidden="true">
+                {t.icon}
+              </span>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="tabs" role="tablist" aria-label="Tile groups" data-scan-group>
+          {CATEGORIES.slice(0, 2).map((c) => (
+            <button key={c.id} role="tab" className="tab" aria-selected={tab === c.id} onClick={() => setTab(c.id)}>
+              {c.label}
+            </button>
+          ))}
+          <button role="tab" className="tab urgent-tab" aria-selected={tab === "pain"} onClick={() => setTab("pain")}>
+            Pain
+          </button>
+          {CATEGORIES.slice(2).map((c) => (
+            <button key={c.id} role="tab" className="tab" aria-selected={tab === c.id} onClick={() => setTab(c.id)}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+
+        <section role="tabpanel" aria-label={tab === "pain" ? "Pain" : cat?.label}>
+          {tab === "pain" ? (
+            <BodyMap onAdd={add} />
+          ) : (
+            <TileGrid tiles={cat!.tiles} taps={taps} onToggle={toggle} />
+          )}
+        </section>
+      </main>
+
+      <div className="strip" data-scan-group>
+        <div className="strip-inner">
+          <div className="chips" aria-live="polite" aria-label="Your message so far">
+            {taps.length === 0 ? (
+              <span className="empty">Tap two or three tiles to build a message.</span>
+            ) : (
+              taps.map((t, i) => (
+                <span className="chip" key={t.id + i}>
+                  <span aria-hidden="true">{t.icon}</span>
+                  {t.label}
+                  <button aria-label={`Remove ${t.label}`} onClick={() => setTaps((o) => o.filter((_, j) => j !== i))}>
+                    ×
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+          <div className="strip-actions">
+            <button className="btn" disabled={!taps.length} onClick={() => setTaps([])}>
+              Clear
+            </button>
+            <button className={`btn ${urgentTapped ? "btn-danger" : "btn-call"}`} disabled={!taps.length} onClick={() => void compose()}>
+              Say it
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {sheet && (
+        <div className="sheet-backdrop" onClick={() => setSheet(null)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="Choose what to say" onClick={(e) => e.stopPropagation()} data-scan-group>
+            <div className="sheet-inner">
+              <div className="sheet-head">
+                <h2>Is this what you mean?</h2>
+                {!sheet.loading && <SourceBadge source={sheet.result.source} />}
+              </div>
+              {sheet.loading ? (
+                <div className="thinking" role="status">
+                  <Patient size={150} mood="speaking" />
+                  Putting your words together…
+                </div>
+              ) : (
+                <>
+                  <p className="route-note">{sheet.result.route.reason}.</p>
+                  {sheet.result.options.map((o, i) => (
+                    <button
+                      key={i}
+                      className={`option${sheet.result.urgent && i === 2 ? " urgent" : ""}`}
+                      aria-pressed={chosen === i}
+                      onClick={() => {
+                        setChosen(i);
+                        if (prefs.speakAloud) speak(o.patient, board.patientLang);
+                      }}
+                    >
+                      <span className="say" lang={board.patientLang}>
+                        {o.patient}
+                      </span>
+                      {o.staff !== o.patient && (
+                        <span className="staff" lang={board.staffLang}>
+                          Nurse sees: {o.staff}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                  <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
+                    <button className={`btn ${sheet.result.urgent ? "btn-danger" : "btn-call"}`} onClick={() => void send(sheet.result, chosen)}>
+                      {sheet.result.urgent ? "Send urgent to nurse" : "Send to nurse"}
+                    </button>
+                    <button className="btn" onClick={() => speak(sheet.result.options[chosen].patient, board.patientLang)}>
+                      Say it out loud
+                    </button>
+                    <button className="btn btn-ghost" onClick={() => setSheet(null)}>
+                      Change taps
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {sent && <Sent {...sent} onDone={() => setSent(null)} />}
+
+      <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} prefs={prefs} setPrefs={setPrefs}>
+        <label className="toggle">
+          <span>
+            <strong>Switch scanning</strong>
+            <br />
+            <small>For patients who can press only one button</small>
+          </span>
+          <input type="checkbox" checked={prefs.scanning} onChange={(e) => setPrefs({ scanning: e.target.checked })} />
+        </label>
+        <div className="field">
+          <span style={{ fontWeight: 700 }}>Family code</span>
+          <div className="code-big" style={{ fontSize: "1.8rem" }}>
+            {board.code}
+          </div>
+          <span className="hint">Family enter this on the HBT Board home screen to follow and send messages.</span>
+        </div>
+      </SettingsDrawer>
+    </div>
+  );
+}
+
+function TileGrid({ tiles, taps, onToggle }: { tiles: Tile[]; taps: Tile[]; onToggle: (t: Tile) => void }) {
+  // Split into rows of four so switch scanning moves row by row, not tile by tile.
+  const rows: Tile[][] = [];
+  for (let i = 0; i < tiles.length; i += 4) rows.push(tiles.slice(i, i + 4));
+  return (
+    <div className="grid">
+      {rows.map((row, r) => (
+        <div key={r} data-scan-group style={{ display: "contents" }}>
+          {row.map((t) => {
+            const idx = taps.findIndex((x) => x.id === t.id);
+            return (
+              <button key={t.id} className={`tile${t.urgent ? " urgent" : ""}`} aria-pressed={idx >= 0} onClick={() => onToggle(t)}>
+                {idx >= 0 && <span className="count">{idx + 1}</span>}
+                <span className="pict" aria-hidden="true">
+                  {t.icon}
+                </span>
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Sent({ text, urgent, onDone }: { text: string; urgent: boolean; onDone: () => void }) {
+  useEffect(() => {
+    const id = window.setTimeout(onDone, 6000);
+    return () => window.clearTimeout(id);
+  }, [onDone]);
+  return (
+    <div className="sent" onClick={onDone} role="alertdialog" aria-label="Message sent">
+      <div className="sent-card">
+        <div className={`call-light${urgent ? " urgent" : ""}`} aria-hidden="true" />
+        <p className="said">"{text}"</p>
+        <p>{urgent ? "Marked urgent. The nurse station has been alerted." : "Sent to the nurse station."}</p>
+        <button className="btn btn-primary" onClick={onDone}>
+          OK
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function latestReply(messages: Message[]): Message | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.author === "patient") return null;
+    return m;
+  }
+  return null;
+}

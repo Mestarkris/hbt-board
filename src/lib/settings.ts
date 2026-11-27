@@ -1,0 +1,42 @@
+// Every value here can be changed live from Firebase Remote Config without shipping a
+// new build. These defaults are what the app uses offline or before the first fetch.
+// remoteconfig.template.json at the repo root mirrors these keys for `firebase deploy`.
+
+export interface WardSettings {
+  cloud_model: string;
+  /** Languages the on-device model is trusted with. Everything else is routed to the cloud. */
+  on_device_languages: string[];
+  /** Languages offered in the language picker. */
+  enabled_languages: string[];
+  /** prefer_on_device | only_on_device | prefer_in_cloud | only_in_cloud */
+  inference_mode: string;
+  compose_prompt: string;
+  handover_prompt: string;
+  /** Pain level at or above which a message is flagged urgent. */
+  urgent_pain_level: number;
+  /** Seconds between highlight steps in switch-scanning mode. */
+  scan_interval_s: number;
+  /** Show the hospital's own banner text on the bedside board, e.g. ward name. */
+  ward_banner: string;
+}
+
+export const DEFAULT_SETTINGS: WardSettings = {
+  cloud_model: "gemini-3.8-flash",
+  on_device_languages: ["en", "es", "ja"],
+  enabled_languages: ["en", "es", "ja", "fr", "pt", "ar", "hi", "zh", "de", "sw", "yo", "ha", "ig", "pcm", "am", "tl"],
+  inference_mode: "prefer_on_device",
+  compose_prompt: [
+    "You help a hospital patient who cannot speak. They tapped picture tiles to say something.",
+    "Turn the taps into short, natural first-person sentences the patient would say to a nurse.",
+    "Never add symptoms, facts or requests the patient did not tap. Keep each sentence under 20 words.",
+    "Give three different phrasings: plain, polite and most urgent.",
+  ].join(" "),
+  handover_prompt: [
+    "You are writing a nursing shift handover note from a patient's bedside communication log.",
+    "Summarise what the patient asked for or reported, what was answered, and anything still open.",
+    "Use short bullet points. Flag pain scores and breathing complaints first. Do not invent clinical facts.",
+  ].join(" "),
+  urgent_pain_level: 8,
+  scan_interval_s: 1.6,
+  ward_banner: "",
+};
