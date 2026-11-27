@@ -28,6 +28,8 @@
   --r-tile: 22px;
   --r-control: 14px;
   --shadow: 0 1px 0 rgba(22, 35, 63, 0.06), 0 6px 18px -10px rgba(22, 35, 63, 0.35);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   color-scheme: light;
 }
 
@@ -163,7 +165,6 @@ button { cursor: pointer; }
 .hero-art .bubble small { display: block; color: var(--ink-3); font-weight: 500; font-size: 0.78rem; }
 .hero-art .taps { display: flex; gap: 0.3rem; margin-bottom: 0.3rem; }
 .hero-art .taps span { background: var(--amber-wash); border-radius: 8px; padding: 0 0.4rem; font-size: 0.8rem; }
-.hero-art .nurse { position: absolute; right: -2%; bottom: 0; }
 
 .roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1rem; }
 .role {
@@ -490,3 +491,122 @@ button { cursor: pointer; }
 .tablet-note.low { background: #fdf0dc; color: var(--ink); }
 .tablet-note.quiet { background: var(--red-wash); color: var(--ink); border: 2px solid var(--red); }
 .bed.quiet { border-color: var(--red); }
+
+/* ---------- home: the cast comes alive ----------
+   Hero: one story loop driven by HeroScene's data-step. Role cards: each plays its own
+   little scene once on scroll-in, and again on hover (mouse only). Idle life everywhere
+   the characters are marked .alive: a blink and slow breathing. The global
+   reduced-motion rule turns all of this off; HeroScene then shows the finished story. */
+
+.hero-art svg { display: block; }
+.hero-scene .bubble {
+  z-index: 2; transform-origin: 0 100%;
+  opacity: 0; transform: translateY(8px) scale(0.96);
+  transition: opacity 240ms var(--ease-out), transform 260ms var(--ease-out);
+}
+.hero-scene .bubble.on { opacity: 1; transform: none; }
+.hero-scene .taps span {
+  display: inline-block; opacity: 0; transform: scale(0.9);
+  transition: opacity 200ms var(--ease-out), transform 260ms var(--ease-out);
+}
+.hero-scene .taps span.on { opacity: 1; transform: none; }
+.hero-scene .said { position: relative; }
+.hero-scene .words span {
+  display: inline-block; opacity: 0; transform: translateY(5px);
+  transition: opacity 220ms var(--ease-out), transform 260ms var(--ease-out);
+}
+.hero-scene .words span.on { opacity: 1; transform: none; }
+.hero-scene .typing {
+  position: absolute; left: 0.1rem; top: 0.55em; display: flex; gap: 5px;
+  opacity: 0; transition: opacity 150ms var(--ease-out);
+}
+.hero-scene .typing.on { opacity: 1; }
+.hero-scene .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
+.hero-scene .typing.on i { animation: typing-dot 900ms ease-in-out infinite; }
+.hero-scene .typing.on i:nth-child(2) { animation-delay: 150ms; }
+.hero-scene .typing.on i:nth-child(3) { animation-delay: 300ms; }
+.hero-scene .bubble .foot { display: grid; margin-top: 0.15rem; }
+.hero-scene .bubble .foot span { grid-area: 1 / 1; opacity: 0; transition: opacity 220ms var(--ease-out); }
+.hero-scene .bubble .foot span.on { opacity: 1; }
+
+/* the patient's taps on the tablet */
+.hero-scene .tile, .hero-scene .hand, .hero-scene .ping, .roles .tile, .roles .ping, .roles .note {
+  transform-box: fill-box; transform-origin: center;
+}
+.hero-scene[data-tap="a"] .tile-a { animation: tile-tap 520ms var(--ease-out); }
+.hero-scene[data-tap="b"] .tile-b { animation: tile-tap-2 520ms var(--ease-out); }
+.hero-scene[data-tap="a"] .hand { animation: press 420ms var(--ease-out); }
+.hero-scene[data-tap="b"] .hand { animation: press-2 420ms var(--ease-out); }
+.hero-scene[data-tap="a"] .tablet .ping { animation: svg-ping 700ms var(--ease-out); }
+.hero-scene[data-tap="b"] .tablet .ping { animation: svg-ping-2 700ms var(--ease-out); }
+
+/* the message in flight, then the nurse answers */
+.hero-scene .flyer {
+  position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none;
+  width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  background: var(--amber); opacity: 0;
+  box-shadow: 0 0 0 4px rgba(242, 162, 58, 0.3), 0 0 18px 6px rgba(242, 162, 58, 0.5);
+}
+.hero-scene .nurse-wrap {
+  position: absolute; right: -2%; bottom: 0; z-index: 3;
+  transition: transform 620ms var(--ease-in-out);
+}
+.hero-scene .nurse-wrap.heard { transform: translateX(-18px); }
+.hero-scene .nurse-wrap.heard .ping { animation: svg-ping 900ms var(--ease-out) 2; }
+.hero-scene .nurse-wrap.heard .badge-light { animation: glow 300ms ease-in-out 6 alternate; }
+.hero-scene .reply {
+  position: absolute; right: calc(100% - 36px); top: 22px; z-index: 2; white-space: nowrap;
+  background: var(--green); color: #fff; font-weight: 700; font-size: 0.85rem;
+  padding: 0.3rem 0.7rem; border-radius: 14px 14px 4px 14px;
+  opacity: 0; transform: translateY(6px) scale(0.95); transform-origin: 100% 100%;
+  transition: opacity 200ms var(--ease-out), transform 260ms var(--ease-out);
+}
+.hero-scene .reply.on { opacity: 1; transform: none; transition-delay: 280ms; }
+
+/* idle life */
+.alive .eyes { transform-box: fill-box; transform-origin: center; animation: blink 5.6s infinite; }
+.alive .head .eyes { animation-duration: 6.4s; }
+.alive .breathe { transform-box: fill-box; transform-origin: 50% 100%; animation: breathe 3.6s ease-in-out infinite alternate; }
+.alive .head { transform-box: fill-box; transform-origin: 50% 100%; animation: head-bob 3.6s ease-in-out infinite alternate; }
+.role:nth-child(2) .alive .eyes, .hero-scene .nurse .eyes { animation-delay: -2.1s; }
+.role:nth-child(3) .alive .eyes { animation-delay: -3.7s; }
+.role:nth-child(2) .alive .breathe { animation-delay: -1.2s; }
+
+/* role cards: each one acts out its part once on scroll-in */
+.roles.play .tile-a { animation: tile-tap 520ms var(--ease-out) calc(var(--i) * 160ms + 250ms) both; }
+.roles.play .tile-b { animation: tile-tap 520ms var(--ease-out) calc(var(--i) * 160ms + 650ms) both; }
+.roles.play .ping { animation: svg-ping 900ms var(--ease-out) calc(var(--i) * 160ms + 900ms) 2 both; }
+.roles.play .note { animation: note-pop 2.6s var(--ease-out) calc(var(--i) * 160ms + 450ms) both; }
+@media (hover: hover) and (pointer: fine) {
+  .roles .role:hover .tile-a { animation: tile-tap-2 520ms var(--ease-out) 0ms both; }
+  .roles .role:hover .tile-b { animation: tile-tap-2 520ms var(--ease-out) 350ms both; }
+  .roles .role:hover .ping { animation: svg-ping-2 900ms var(--ease-out) 400ms 2 both; }
+  .roles .role:hover .note { animation: note-pop-2 2.6s var(--ease-out) 0ms both; }
+}
+
+@keyframes typing-dot { 0%, 100% { transform: translateY(0); opacity: 0.45; } 40% { transform: translateY(-4px); opacity: 1; } }
+@keyframes tile-tap { 0%, 100% { transform: scale(1); } 35% { transform: scale(1.4); } }
+@keyframes tile-tap-2 { 0%, 100% { transform: scale(1); } 35% { transform: scale(1.4); } }
+@keyframes press { 0%, 100% { transform: none; } 40% { transform: translate(1.5px, -3px) scale(0.92); } }
+@keyframes press-2 { 0%, 100% { transform: none; } 40% { transform: translate(1.5px, -3px) scale(0.92); } }
+@keyframes svg-ping { from { opacity: 0.9; transform: scale(0.45); } to { opacity: 0; transform: scale(1.35); } }
+@keyframes svg-ping-2 { from { opacity: 0.9; transform: scale(0.45); } to { opacity: 0; transform: scale(1.35); } }
+@keyframes glow { to { opacity: 0.3; } }
+@keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 96.5% { transform: scaleY(0.12); } }
+@keyframes breathe { to { transform: scaleY(1.02); } }
+@keyframes head-bob { to { transform: translateY(-1.2px) rotate(-1.5deg); } }
+@keyframes note-pop {
+  0% { opacity: 0; transform: translateY(8px) scale(0.9); }
+  14%, 72% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+@keyframes note-pop-2 {
+  0% { opacity: 0; transform: translateY(8px) scale(0.9); }
+  14%, 72% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+.hero-scene .taps span { white-space: nowrap; }
+@media (max-width: 560px) {
+  .hero-scene .bubble { left: 34%; top: -12%; font-size: 0.92rem; max-width: 15.5rem; }
+  .hero-scene .reply { top: 64px; }
+}

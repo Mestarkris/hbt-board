@@ -1,12 +1,38 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type React from "react";
 import { Family, Nurse, Patient } from "../characters/Characters";
 import { DemoBadge, Logo } from "../components/common";
+import { HeroScene } from "../components/HeroScene";
 import { go } from "../lib/device";
 import { normaliseCode } from "../lib/store";
 
 export function Home() {
   const [famCode, setFamCode] = useState("");
   const [nurseCode, setNurseCode] = useState("");
+  const roles = useRef<HTMLDivElement>(null);
+
+  // Each role card plays its little scene once, when the cards first scroll into view.
+  useEffect(() => {
+    const el = roles.current;
+    if (!el || typeof IntersectionObserver !== "function") return;
+    let timer = 0;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) {
+          el.classList.add("play");
+          io.disconnect();
+          // Drop the class once it has played, so a hover later doesn't replay it on mouse-out.
+          timer = window.setTimeout(() => el.classList.remove("play"), 4200);
+        }
+      },
+      { threshold: 0.35 },
+    );
+    io.observe(el);
+    return () => {
+      io.disconnect();
+      clearTimeout(timer);
+    };
+  }, []);
 
   return (
     <>
@@ -38,26 +64,15 @@ export function Home() {
             </div>
           </div>
 
-          <div className="hero-art" aria-hidden="true">
-            <div className="bubble">
-              <div className="taps">
-                <span>📍 Chest 7/10</span>
-                <span>🧑‍⚕️ Nurse</span>
-              </div>
-              "I have strong pain in my chest. Please call the nurse."
-              <small>Composed on this device · sent to the nurse station</small>
-            </div>
-            <Patient size={360} mood="worried" />
-            <Nurse size={120} className="nurse" mood="calm" />
-          </div>
+          <HeroScene />
         </section>
 
         <section aria-labelledby="who">
           <h2 id="who">Who is using this screen?</h2>
-          <div className="roles">
-            <div className="role">
+          <div className="roles" ref={roles}>
+            <div className="role" style={{ "--i": 0 } as React.CSSProperties}>
               <div className="art">
-                <Patient size={150} mood="calm" />
+                <Patient size={150} mood="calm" alive />
               </div>
               <div>
                 <h3>Patient bedside</h3>
@@ -68,9 +83,9 @@ export function Home() {
               </button>
             </div>
 
-            <div className="role">
+            <div className="role" style={{ "--i": 1 } as React.CSSProperties}>
               <div className="art">
-                <Nurse size={80} />
+                <Nurse size={80} alive />
               </div>
               <div>
                 <h3>Nurse or doctor</h3>
@@ -98,9 +113,9 @@ export function Home() {
               </form>
             </div>
 
-            <div className="role">
+            <div className="role" style={{ "--i": 2 } as React.CSSProperties}>
               <div className="art">
-                <Family size={78} />
+                <Family size={78} alive />
               </div>
               <div>
                 <h3>Family</h3>
