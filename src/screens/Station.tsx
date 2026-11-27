@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Nurse } from "../characters/Characters";
-import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, timeAgo } from "../components/common";
+import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, timeAgo, useShownSince } from "../components/common";
 import { handoverSummary, translateReply, type AISource } from "../lib/ai";
 import { chime, go, usePrefs } from "../lib/device";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
@@ -245,6 +245,7 @@ function BedCard({ code, current, onSelect, onAlert }: { code: string; current: 
 function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string; onRemove: () => void }) {
   const joined = useJoin(code, "nurse");
   const { board } = useBoard(joined === "ok" ? code : undefined);
+  const shownSince = useShownSince();
   const msgs = useMessages(joined === "ok" ? code : undefined);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -362,7 +363,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
           </div>
         )}
         {msgs.map((m) => (
-          <MessageRow key={m.id} m={m} board={board} onAct={(t, status) => void reply(t, status)} onStatus={(s) => void store.setStatus(code, m.id, s)} />
+          <MessageRow key={m.id} m={m} fresh={m.createdAt > shownSince} board={board} onAct={(t, status) => void reply(t, status)} onStatus={(s) => void store.setStatus(code, m.id, s)} />
         ))}
         <div ref={endRef} />
       </div>
@@ -395,11 +396,13 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
 
 function MessageRow({
   m,
+  fresh,
   board,
   onAct,
   onStatus,
 }: {
   m: Message;
+  fresh?: boolean;
   board: Board;
   onAct: (text: string, status?: { id: string; status: Status }) => void;
   onStatus: (s: Status) => void;
@@ -415,7 +418,7 @@ function MessageRow({
   );
 
   return (
-    <article className={`msg${m.urgent ? " urgent" : ""}${m.author === "nurse" ? " from-staff" : ""}${m.author === "family" ? " from-family" : ""}`}>
+    <article className={`msg${m.urgent ? " urgent" : ""}${m.author === "nurse" ? " from-staff" : ""}${m.author === "family" ? " from-family" : ""}${fresh ? " fresh" : ""}`}>
       <div className="meta">
         <strong>{who}</strong>
         <span>{timeAgo(m.createdAt)}</span>

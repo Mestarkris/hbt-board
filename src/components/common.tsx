@@ -247,3 +247,10 @@ export function timeAgo(ms: number): string {
 function activate(el: Element): void {
   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
 }
+
+/** When this list first showed. Messages created after it (less a little clock slack) animate in,
+ *  so opening a screen shows its history still and only real arrivals move. */
+export function useShownSince() {
+  const [since] = useState(() => Date.now() - 15_000);
+  return since;
+}

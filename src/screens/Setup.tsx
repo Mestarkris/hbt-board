@@ -112,8 +112,12 @@ export function Setup() {
             <div className="panel">
               <h1 style={{ fontSize: "1.8rem" }}>{board.bedLabel} is ready</h1>
               <p>Share this code with the nurse station and the family.</p>
-              <div className="code-big" aria-label={`Bed code ${board.code.split("").join(" ")}`}>
-                {board.code}
+              <div className="code-big" role="img" aria-label={`Bed code ${board.code.split("").join(" ")}`}>
+                {board.code.split("").map((c, i) => (
+                  <span key={i} style={{ animationDelay: `${120 + i * 55}ms` }}>
+                    {c}
+                  </span>
+                ))}
               </div>
               <p className="route-note">
                 Patient speaks {lang(board.patientLang).name}; the care team reads {lang(board.staffLang).name}.

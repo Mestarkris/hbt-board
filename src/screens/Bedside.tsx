@@ -601,7 +601,7 @@ function BedsideBoard({ board }: { board: Board }) {
         <div className="countdown" role="alertdialog" aria-label="Sending this tile">
           <div className="countdown-card">
             <div className="countdown-num" aria-live="assertive">
-              {oneTap.n}
+              <span key={oneTap.n}>{oneTap.n}</span>
             </div>
             <p className="countdown-title">Sending to the nurse…</p>
             <p className="said">"{composeOffline([oneTap.tile])[0]}"</p>
@@ -622,7 +622,7 @@ function BedsideBoard({ board }: { board: Board }) {
         <div className="countdown" role="alertdialog" aria-label="Sending automatically">
           <div className="countdown-card">
             <div className="countdown-num" aria-live="assertive">
-              {countdown}
+              <span key={countdown}>{countdown}</span>
             </div>
             <p className="countdown-title">Sending to the nurse…</p>
             {autoPreview && <p className="said">"{autoPreview}"</p>}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Family } from "../characters/Characters";
-import { DemoBadge, langLabel, Logo, SourceBadge, timeAgo } from "../components/common";
+import { DemoBadge, langLabel, Logo, SourceBadge, timeAgo, useShownSince } from "../components/common";
 import { translateReply } from "../lib/ai";
 import { useBoard, useJoin, useMessages } from "../lib/hooks";
 import { lang } from "../lib/languages";
@@ -12,6 +12,7 @@ export function FamilyView({ code }: { code: string }) {
   const joined = useJoin(code, "family");
   const { board, loading } = useBoard(joined === "ok" ? code : undefined);
   const msgs = useMessages(joined === "ok" ? code : undefined);
+  const shownSince = useShownSince();
   const [name, setName] = useState(() => localStorage.getItem("hbt:famname") || "");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -86,7 +87,7 @@ export function FamilyView({ code }: { code: string }) {
             // Family read in the patient's language.
             const t = m.author === "patient" ? m.original : m.translated;
             return (
-              <article key={m.id} className={`msg${m.urgent ? " urgent" : ""}${m.author === "nurse" ? " from-staff" : ""}${m.author === "family" ? " from-family" : ""}`}>
+              <article key={m.id} className={`msg${m.urgent ? " urgent" : ""}${m.author === "nurse" ? " from-staff" : ""}${m.author === "family" ? " from-family" : ""}${m.createdAt > shownSince ? " fresh" : ""}`}>
                 <div className="meta">
                   <strong>{m.author === "patient" ? board.patientName || "Patient" : m.authorName || (m.author === "nurse" ? "Nurse" : "Family")}</strong>
                   <span>{timeAgo(m.createdAt)}</span>
