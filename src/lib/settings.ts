@@ -25,8 +25,8 @@ export interface WardSettings {
 }
 
 export const DEFAULT_SETTINGS: WardSettings = {
-  cloud_model: "gemini-3.8-flash",
-  cloud_fallback_model: "gemini-3.5-flash-lite",
+  cloud_model: "gemini-3.5-flash-lite",
+  cloud_fallback_model: "gemini-3.8-flash",
   ai_timeout_s: 15,
   on_device_languages: ["en", "es", "ja"],
   enabled_languages: ["en", "es", "ja", "fr", "pt", "ar", "hi", "zh", "de", "sw", "yo", "ha", "ig", "pcm", "am", "tl"],

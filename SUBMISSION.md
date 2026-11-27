@@ -36,7 +36,7 @@ All AI goes through **Firebase AI Logic** with hybrid inference, and a routing r
 Both paths return structured JSON (`responseSchema` in the cloud, `responseConstraint` on-device). Every message records **where its AI ran** (from `response.inferenceSource`) and **why**, shown as a badge, so the hybrid behaviour is visible to nurses and judges. The on-device model download starts on the first tap, with progress shown in the header.
 
 **Other Firebase products:**
-- **App Check** (reCAPTCHA Enterprise) on every AI Logic, Firestore and Remote Config call, protecting the Gemini quota.
+- **App Check** (reCAPTCHA Enterprise), **enforced** on Firebase AI Logic and Firestore, so only the genuine app can spend the Gemini quota or touch patient messages.
 - **Authentication**: anonymous sign-in, because a patient who can't speak shouldn't need a password.
 - **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, and make messages append-only.
 - **Remote Config**: change the cloud model (with an automatic fallback model when it's overloaded), which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed and ward banner, live, without a redeploy.
