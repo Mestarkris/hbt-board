@@ -479,3 +479,14 @@ button { cursor: pointer; }
 .badge-wait { background: var(--amber); color: var(--ink); }
 @keyframes alarm-flash { from { background: var(--red); } to { background: #7a0c12; } }
 @media (prefers-reduced-motion: reduce) { .room-alarm { animation: none; } }
+
+/* ---------- tablet battery and check-in ---------- */
+
+.battery-bar { background: var(--amber); color: var(--ink); padding: 0.6rem 1rem; text-align: center; font-size: 1rem; }
+.battery-bar.critical { background: var(--red); color: #fff; }
+.battery-chip { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.battery-chip.low { color: #9a5a00; font-weight: 700; }
+.tablet-note { display: block; border-radius: 10px; padding: 0.4rem 0.6rem; font-size: 0.88rem; line-height: 1.35; }
+.tablet-note.low { background: #fdf0dc; color: var(--ink); }
+.tablet-note.quiet { background: var(--red-wash); color: var(--ink); border: 2px solid var(--red); }
+.bed.quiet { border-color: var(--red); }

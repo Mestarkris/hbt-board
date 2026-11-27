@@ -118,6 +118,20 @@
       },
       "description": "One-tap mode: seconds the patient has to undo before a single tile is sent.",
       "valueType": "NUMBER"
+    },
+    "tablet_quiet_s": {
+      "defaultValue": {
+        "value": "180"
+      },
+      "description": "Seconds without a check-in before the nurse station says a bedside tablet has gone quiet (flat battery, crash or no connection).",
+      "valueType": "NUMBER"
+    },
+    "battery_low": {
+      "defaultValue": {
+        "value": "0.2"
+      },
+      "description": "Battery level (0-1) at or below which a bedside tablet that isn't charging asks to be plugged in and the station is warned.",
+      "valueType": "NUMBER"
     }
   }
 }

@@ -46,6 +46,47 @@ function DraftNote({ draft, name, compact }: { draft: NonNullable<ReturnType<typ
   );
 }
 
+/** The bedside tablet's health: battery, and whether it has stopped checking in. */
+function useTablet(board: Board | null) {
+  const settings = useWardSettings();
+  const now = useNow();
+  const s = board?.seen;
+  if (!s) return null; // never checked in (older board, or not opened on a tablet yet)
+  const quiet = now - s.at > settings.tablet_quiet_s * 1000;
+  const low = s.battery !== null && s.charging === false && s.battery <= settings.battery_low;
+  return { ...s, quiet, low };
+}
+
+function TabletNote({ tablet, compact }: { tablet: NonNullable<ReturnType<typeof useTablet>>; compact?: boolean }) {
+  if (tablet.quiet) {
+    return (
+      <span className="tablet-note quiet" role="alert">
+        <strong>Tablet has gone quiet</strong>
+        {compact ? ` · ${timeAgo(tablet.at)}` : <> · last heard {timeAgo(tablet.at)}. The battery may be flat or it's offline. Check on the patient.</>}
+      </span>
+    );
+  }
+  if (tablet.low) {
+    return (
+      <span className="tablet-note low" role="status">
+        <strong>Tablet battery {Math.round(tablet.battery! * 100)}%</strong>
+        {compact ? "" : ". Plug it in on your next visit."}
+      </span>
+    );
+  }
+  return null;
+}
+
+function BatteryChip({ tablet }: { tablet: NonNullable<ReturnType<typeof useTablet>> }) {
+  if (tablet.quiet || tablet.battery === null) return null;
+  return (
+    <small className={`battery-chip${tablet.low ? " low" : ""}`} title={tablet.charging ? "Charging" : "On battery"}>
+      {tablet.charging ? "⚡ " : ""}
+      {Math.round(tablet.battery * 100)}%
+    </small>
+  );
+}
+
 const QUICK_REPLIES = ["I'm coming now.", "Please wait 5 minutes, I'm coming.", "Yes.", "No.", "Your family is on the way.", "Try to rest. You are safe."];
 
 export function Station({ add }: { add?: string }) {
@@ -167,6 +208,12 @@ function BedCard({ code, current, onSelect, onAlert }: { code: string; current: 
   useEffect(() => {
     if (stalled) chime();
   }, [stalled]);
+  // Chime once when the bedside tablet stops checking in.
+  const tablet = useTablet(board);
+  const quiet = !!tablet?.quiet;
+  useEffect(() => {
+    if (quiet) chime();
+  }, [quiet]);
 
   // Chime once per new urgent message.
   const seen = useRef<Set<string> | null>(null);
@@ -178,11 +225,13 @@ function BedCard({ code, current, onSelect, onAlert }: { code: string; current: 
   }, [open.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <button role="listitem" className={`bed${open.length ? " alert" : ""}${draft?.stalled ? " stalled" : ""}`} aria-current={current} onClick={onSelect}>
+    <button role="listitem" className={`bed${open.length ? " alert" : ""}${draft?.stalled ? " stalled" : ""}${quiet ? " quiet" : ""}`} aria-current={current} onClick={onSelect}>
       <span className="top">
         <strong>{board?.bedLabel ?? (joined === "missing" ? "Unknown code" : "Loading…")}</strong>
         {open.length > 0 ? <span className="badge badge-urgent">{open.length} urgent</span> : <small>{code}</small>}
       </span>
+      {tablet && <BatteryChip tablet={tablet} />}
+      {tablet && <TabletNote tablet={tablet} compact />}
       {board?.patientName && <small>{board.patientName} · speaks {lang(board.patientLang).name}</small>}
       {draft ? (
         <DraftNote draft={draft} name={board?.patientName || "Patient"} compact />
@@ -201,6 +250,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
   const [sending, setSending] = useState(false);
   const [handover, setHandover] = useState<null | { loading: boolean; text?: string; source?: AISource }>(null);
   const draft = useDraft(board);
+  const tablet = useTablet(board);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -273,6 +323,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
           <p style={{ color: "var(--ink-3)", fontSize: "0.88rem" }}>
             Speaks {lang(board.patientLang).name}. Replies are translated and read aloud at the bedside. Code {board.code}.
           </p>
+          {tablet && <TabletNote tablet={tablet} />}
           {draft && <DraftNote draft={draft} name={board.patientName || "The patient"} />}
         </div>
         <div style={{ display: "flex", gap: "0.5rem" }}>

@@ -118,6 +118,10 @@ export function Setup() {
               <p className="route-note">
                 Patient speaks {lang(board.patientLang).name}; the care team reads {lang(board.staffLang).name}.
               </p>
+              <p className="route-note">
+                Keep the tablet on its charger, and add the board to the home screen so it's one tap to reopen.
+                The nurse station is told if the battery runs low or the tablet goes quiet.
+              </p>
               <button className="btn btn-call" onClick={() => go(`/bed/${board.code}`)}>
                 Start the bedside board
               </button>

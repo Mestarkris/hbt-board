@@ -32,6 +32,10 @@ export interface WardSettings {
   blink_hold_ms: number;
   /** Seconds before the nurse station marks a half-built message as stalled. */
   draft_stalled_s: number;
+  /** Seconds without a check-in before the station says a bedside tablet has gone quiet. */
+  tablet_quiet_s: number;
+  /** Battery fraction (0-1) at or below which a tablet that isn't charging asks to be plugged in. */
+  battery_low: number;
   /** Show the hospital's own banner text on the bedside board, e.g. ward name. */
   ward_banner: string;
 }
@@ -62,5 +66,7 @@ export const DEFAULT_SETTINGS: WardSettings = {
   hold_to_select_ms: 1000,
   blink_hold_ms: 600,
   draft_stalled_s: 20,
+  tablet_quiet_s: 180,
+  battery_low: 0.2,
   ward_banner: "",
 };

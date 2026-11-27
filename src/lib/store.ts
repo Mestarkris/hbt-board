@@ -28,6 +28,15 @@ export interface Board {
   createdAt: number;
   /** What the patient has tapped but not sent yet, shown live at the nurse station. */
   draft?: { taps: string[]; at: number } | null;
+  /** The bedside tablet's last check-in, so the station notices a flat battery or a dead tablet. */
+  seen?: TabletSeen | null;
+}
+
+export interface TabletSeen {
+  at: number;
+  /** 0-1, or null where the browser doesn't report it (iPad, Firefox). */
+  battery: number | null;
+  charging: boolean | null;
 }
 
 export interface Message {
@@ -60,6 +69,8 @@ export interface Store {
   setStatus(code: string, id: string, status: Status): Promise<void>;
   /** Share the half-built message (tile labels) with the care team; [] clears it. */
   setDraft(code: string, taps: string[]): void;
+  /** The bedside tablet checks in (about once a minute) with its battery level. */
+  checkIn(code: string, battery: { level: number | null; charging: boolean | null }): void;
 }
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -143,6 +154,13 @@ const firestoreStore: Store = {
       draft: taps.length ? { taps: taps.slice(0, 10), at: serverTimestamp() } : null,
     }).catch(() => undefined);
   },
+  checkIn(code, b) {
+    // Skipped while offline: queued check-ins would only replay as a burst later.
+    if (!navigator.onLine) return;
+    void updateDoc(doc(firestore(), "boards", code), {
+      seen: { at: serverTimestamp(), battery: b.level, charging: b.charging },
+    }).catch(() => undefined);
+  },
 };
 
 function toMillis(v: unknown): number {
@@ -158,6 +176,16 @@ function fromDraft(v: unknown): Board["draft"] {
   return taps.length ? { taps, at: toMillis(d.at) } : null;
 }
 
+function fromSeen(v: unknown): Board["seen"] {
+  if (!v || typeof v !== "object") return null;
+  const d = v as { at?: unknown; battery?: unknown; charging?: unknown };
+  return {
+    at: toMillis(d.at),
+    battery: typeof d.battery === "number" ? d.battery : null,
+    charging: typeof d.charging === "boolean" ? d.charging : null,
+  };
+}
+
 function fromBoardDoc(id: string, d: Record<string, unknown>): Board {
   return {
     code: id,
@@ -167,6 +195,7 @@ function fromBoardDoc(id: string, d: Record<string, unknown>): Board {
     staffLang: String(d.staffLang ?? "en"),
     createdAt: toMillis(d.createdAt),
     draft: fromDraft(d.draft),
+    seen: fromSeen(d.seen),
   };
 }
 
@@ -256,6 +285,12 @@ const localStore: Store = {
   setDraft(code, taps) {
     const b = read<Board | null>(`hbt:board:${code}`, null);
     if (b) write(`hbt:board:${code}`, { ...b, draft: taps.length ? { taps: taps.slice(0, 10), at: Date.now() } : null });
+    localBump(code);
+  },
+  checkIn(code, bat) {
+    if (!navigator.onLine) return;
+    const b = read<Board | null>(`hbt:board:${code}`, null);
+    if (b) write(`hbt:board:${code}`, { ...b, seen: { at: Date.now(), battery: bat.level, charging: bat.charging } });
     localBump(code);
   },
 };

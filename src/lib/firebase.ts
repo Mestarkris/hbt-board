@@ -145,6 +145,8 @@ export async function refreshSettings(): Promise<WardSettings> {
     hold_to_select_ms: getValue(rc, "hold_to_select_ms").asNumber() || DEFAULT_SETTINGS.hold_to_select_ms,
     blink_hold_ms: getValue(rc, "blink_hold_ms").asNumber() || DEFAULT_SETTINGS.blink_hold_ms,
     draft_stalled_s: getValue(rc, "draft_stalled_s").asNumber() || DEFAULT_SETTINGS.draft_stalled_s,
+    tablet_quiet_s: getValue(rc, "tablet_quiet_s").asNumber() || DEFAULT_SETTINGS.tablet_quiet_s,
+    battery_low: getValue(rc, "battery_low").asNumber() || DEFAULT_SETTINGS.battery_low,
     ward_banner: str("ward_banner"),
   };
   listeners.forEach((fn) => fn(settings));

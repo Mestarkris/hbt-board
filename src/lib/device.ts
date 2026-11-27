@@ -64,6 +64,64 @@ export function alarmTone(): void {
   }
 }
 
+// ---------- Battery and screen ----------
+
+type BatteryManager = EventTarget & { level: number; charging: boolean };
+export interface BatteryState {
+  level: number | null;
+  charging: boolean | null;
+}
+
+/** Battery level where the browser reports it (Chrome and Android); null fields elsewhere (iPad). */
+export function useBattery(): BatteryState {
+  const [state, setState] = useState<BatteryState>({ level: null, charging: null });
+  useEffect(() => {
+    const get = (navigator as Navigator & { getBattery?: () => Promise<BatteryManager> }).getBattery;
+    if (!get) return;
+    let bat: BatteryManager | null = null;
+    const update = () => bat && setState({ level: Math.round(bat.level * 100) / 100, charging: bat.charging });
+    void get.call(navigator).then((b) => {
+      bat = b;
+      update();
+      b.addEventListener("levelchange", update);
+      b.addEventListener("chargingchange", update);
+    }).catch(() => undefined);
+    return () => {
+      bat?.removeEventListener("levelchange", update);
+      bat?.removeEventListener("chargingchange", update);
+    };
+  }, []);
+  return state;
+}
+
+/**
+ * Keep the screen on while the bedside board is open: a patient can't wake a sleeping tablet,
+ * and a sleeping tablet stops checking in. The lock drops when the tab is hidden, so it is
+ * taken again whenever the board becomes visible.
+ */
+export function useWakeLock(enabled: boolean): void {
+  useEffect(() => {
+    const wl = (navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    if (!enabled || !wl) return;
+    let lock: { release: () => Promise<void> } | null = null;
+    let stopped = false;
+    const take = () => {
+      if (document.visibilityState !== "visible") return;
+      void wl.request("screen").then((l) => {
+        if (stopped) void l.release();
+        else lock = l;
+      }).catch(() => undefined);
+    };
+    take();
+    document.addEventListener("visibilitychange", take);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", take);
+      void lock?.release().catch(() => undefined);
+    };
+  }, [enabled]);
+}
+
 // ---------- Per-device preferences (this tablet only) ----------
 
 export interface Prefs {

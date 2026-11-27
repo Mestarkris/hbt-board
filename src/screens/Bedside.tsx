@@ -5,7 +5,7 @@ import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } f
 import { pressSwitch, useBlinkSwitch, useHoldToSelect, type BlinkStatus } from "../lib/access";
 import { composeFromTaps, hasBuiltInModel, warmOnDevice, type ComposeResult } from "../lib/ai";
 import { composeOffline } from "../lib/compose-offline";
-import { alarmTone, speak, useOnline, usePrefs } from "../lib/device";
+import { alarmTone, speak, useBattery, useOnline, usePrefs, useWakeLock } from "../lib/device";
 import { firebaseEnabled } from "../lib/firebase";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
 import { RTL } from "../lib/languages";
@@ -365,6 +365,34 @@ function BedsideBoard({ board }: { board: Board }) {
     setSilenced((old) => new Set([...old, ...alarmFor.map((m) => m.id)]));
   }
 
+  // Check-in. About once a minute (and when the battery changes) the tablet tells the station
+  // it is alive and how much battery it has, so a flat or dead tablet is noticed at the station
+  // instead of looking like a quiet patient. The screen is kept on so the board stays usable.
+  const battery = useBattery();
+  useWakeLock(true);
+  const lowBattery = battery.level !== null && battery.charging === false && battery.level <= settings.battery_low;
+  const veryLowBattery = lowBattery && battery.level! <= settings.battery_low / 2;
+  useEffect(() => {
+    const send = () => store.checkIn(board.code, battery);
+    send();
+    const id = window.setInterval(send, CHECK_IN_MS);
+    window.addEventListener("online", send);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("online", send);
+    };
+  }, [board.code, battery.level, battery.charging]); // eslint-disable-line react-hooks/exhaustive-deps
+  const warnedVeryLow = useRef(false);
+  useEffect(() => {
+    if (!veryLowBattery) {
+      warnedVeryLow.current = false;
+      return;
+    }
+    if (warnedVeryLow.current) return;
+    warnedVeryLow.current = true;
+    speak(board.staffLang.startsWith("en") ? "The tablet battery is almost flat. Please plug it in." : "", board.staffLang);
+  }, [veryLowBattery, board.staffLang]);
+
   // Replies from the nurse station or family, newest after the patient's last message.
   const reply = useMemo(() => latestReply(messages), [messages]);
   const spokenReply = useRef<string | null>(null);
@@ -389,6 +417,12 @@ function BedsideBoard({ board }: { board: Board }) {
               ? "1 message is waiting on this tablet and will send by itself when the connection is back."
               : `${stuck.length} messages are waiting on this tablet and will send by themselves when the connection is back.`}{" "}
           For help now, use the call bell or call out.
+        </div>
+      )}
+      {lowBattery && (
+        <div className={`battery-bar${veryLowBattery ? " critical" : ""}`} role="alert">
+          <strong>Battery {Math.round(battery.level! * 100)}%.</strong> Please plug in this tablet
+          {veryLowBattery ? " now, or the patient will lose their voice." : "."}
         </div>
       )}
       <header className="topbar" data-scan-group>
@@ -696,6 +730,7 @@ type Delivery = "delivered" | "sending" | "waiting";
 const STUCK_MS = 10_000; // still not confirmed after this long: treat as no connection
 const ALARM_AFTER_MS = 20_000; // on a connection that looks up, alarm only after this long
 const ALARM_EVERY_MS = 10_000;
+const CHECK_IN_MS = 60_000;
 const canCancelSpeech = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
 function Sent({ text, urgent, delivery, onDone }: { text: string; urgent: boolean; delivery: Delivery; onDone: () => void }) {

@@ -20,6 +20,12 @@ service cloud.firestore {
       return d == null || (d is map && d.keys().hasOnly(['taps', 'at'])
         && d.taps is list && d.taps.size() <= 10 && d.at == request.time);
     }
+    // The bedside tablet's check-in: when, and its battery (null where the browser won't say).
+    function validSeen(s) {
+      return s is map && s.keys().hasOnly(['at', 'battery', 'charging']) && s.at == request.time
+        && (s.battery == null || (s.battery is number && s.battery >= 0 && s.battery <= 1))
+        && (s.charging == null || s.charging is bool);
+    }
     function validRole(r) {
       return r in ['patient', 'nurse', 'family'];
     }
@@ -39,9 +45,11 @@ service cloud.firestore {
         // a member edits board details, but not the member list
         (request.auth.uid in resource.data.members
           && request.resource.data.members == resource.data.members
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang', 'draft'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang', 'draft', 'seen'])
           && (!('draft' in request.resource.data.diff(resource.data).affectedKeys())
-            || validDraft(request.resource.data.draft)))
+            || validDraft(request.resource.data.draft))
+          && (!('seen' in request.resource.data.diff(resource.data).affectedKeys())
+            || validSeen(request.resource.data.seen)))
         ||
         // anyone who knows the code adds (or updates) only their own membership
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
