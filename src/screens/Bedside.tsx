@@ -340,7 +340,11 @@ function BedsideBoard({ board }: { board: Board }) {
   // Room alarm: a danger message that can't reach the station is called out loud in the room,
   // again and again, until it is delivered or someone at the bedside stops it.
   const [silenced, setSilenced] = useState<Set<string>>(() => new Set());
-  const alarmFor = stuck.filter((m) => m.urgent && !silenced.has(m.id));
+  // Clearly offline: alarm at once. Online but unconfirmed: allow a slow network more time
+  // before calling it a failure, so a sluggish connection doesn't set off a false alarm.
+  const alarmFor = stuck.filter(
+    (m) => m.urgent && !silenced.has(m.id) && (!online || Date.now() - m.createdAt > ALARM_AFTER_MS),
+  );
   const alarmKey = alarmFor.map((m) => m.id).join("|");
   const alarmText = alarmFor.at(-1)?.translated ?? "";
   useEffect(() => {
@@ -689,7 +693,8 @@ function TileGrid({ tiles, taps, onToggle }: { tiles: Tile[]; taps: Tile[]; onTo
 }
 
 type Delivery = "delivered" | "sending" | "waiting";
-const STUCK_MS = 8000; // still not confirmed after this long: treat as no connection
+const STUCK_MS = 10_000; // still not confirmed after this long: treat as no connection
+const ALARM_AFTER_MS = 20_000; // on a connection that looks up, alarm only after this long
 const ALARM_EVERY_MS = 10_000;
 const canCancelSpeech = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
@@ -699,10 +704,12 @@ function Sent({ text, urgent, delivery, onDone }: { text: string; urgent: boolea
   const done = useRef(onDone);
   done.current = onDone;
   const waiting = delivery === "waiting";
+  // Stay open while sending, so the patient sees the outcome, then close on its own.
   useEffect(() => {
+    if (delivery === "sending") return;
     const id = window.setTimeout(() => done.current(), waiting ? 12_000 : 6000);
     return () => window.clearTimeout(id);
-  }, [waiting]);
+  }, [delivery, waiting]);
   const line =
     delivery === "waiting"
       ? "Saved, but not delivered yet: there's no internet. It will send by itself when the connection is back. For help now, use the call bell."

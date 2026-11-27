@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   limit,
   onSnapshot,
   orderBy,
@@ -87,6 +88,15 @@ const firestoreStore: Store = {
   async joinBoard(code, role) {
     const user = await ensureUser();
     const ref = doc(firestore(), "boards", code);
+    // A tablet that has already joined opens straight from its saved copy, so a board reloaded
+    // with no internet still works instead of waiting on the server.
+    try {
+      const cached = await getDocFromCache(ref);
+      const members = (cached.data()?.members ?? {}) as Record<string, string>;
+      if (cached.exists() && members[user!.uid] === role) return fromBoardDoc(cached.id, cached.data());
+    } catch {
+      /* not saved on this device yet: join through the server below */
+    }
     // Add ourselves to the member list first; security rules allow a signed-in user to
     // add only their own uid, and only to a board whose (unguessable) code they know.
     try {
