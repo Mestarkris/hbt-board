@@ -457,3 +457,25 @@ button { cursor: pointer; }
 .bed.stalled { border-color: var(--amber-deep); }
 .badge-auto { background: var(--amber-wash); color: var(--amber-deep); }
 :root[data-theme="night"] .badge-auto { color: var(--amber); }
+
+/* ---------- no connection ---------- */
+
+.undelivered {
+  background: var(--amber); color: var(--ink); padding: 0.7rem 1rem; font-size: 1rem; line-height: 1.4;
+  text-align: center;
+}
+.call-light.waiting { background: #8b97a6; }
+.call-light.waiting::before, .call-light.waiting::after { border-color: #8b97a6; animation: none; }
+.room-alarm {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; text-align: center;
+  background: var(--red); padding: 1rem; animation: alarm-flash 1s steps(2, jump-none) infinite;
+}
+.room-alarm-card {
+  background: var(--paper); color: var(--ink); border-radius: 28px; padding: 1.75rem 1.5rem; max-width: 32rem;
+  display: grid; gap: 0.9rem; justify-items: center;
+}
+.room-alarm-title { font-size: 1.5rem; font-weight: 800; color: var(--red); }
+.room-alarm .said { font-size: 1.4rem; font-weight: 700; }
+.badge-wait { background: var(--amber); color: var(--ink); }
+@keyframes alarm-flash { from { background: var(--red); } to { background: #7a0c12; } }
+@media (prefers-reduced-motion: reduce) { .room-alarm { animation: none; } }

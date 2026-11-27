@@ -24,7 +24,8 @@ export function App() {
 
   return (
     <>
-      {!online && (
+      {/* The bedside shows its own, fuller notice with the number of messages waiting. */}
+      {!online && section !== "bed" && (
         <div className="offline-bar" role="status">
           Offline. Messages are saved on this device and will send when the connection returns.
         </div>

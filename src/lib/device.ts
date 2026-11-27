@@ -37,6 +37,33 @@ export function chime(): void {
   }
 }
 
+/**
+ * A loud, insistent three-pulse alarm for the bedside, used when a danger message can't reach
+ * the nurse station. Deliberately harsher than the station chime so it carries across a ward.
+ */
+export function alarmTone(): void {
+  try {
+    const ctx = new AudioContext();
+    for (let i = 0; i < 3; i++) {
+      const t = ctx.currentTime + i * 0.42;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "square";
+      o.frequency.setValueAtTime(960, t);
+      o.frequency.linearRampToValueAtTime(1280, t + 0.3);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.36);
+    }
+    window.setTimeout(() => void ctx.close(), 1600);
+  } catch {
+    /* audio blocked until a user gesture: the on-screen alarm and speech still show */
+  }
+}
+
 // ---------- Per-device preferences (this tablet only) ----------
 
 export interface Prefs {

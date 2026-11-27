@@ -24,11 +24,24 @@ export function Setup() {
     setBusy(true);
     setError("");
     try {
-      const b = await store.createBoard({ bedLabel: bedLabel.trim() || "Bed", patientName: patientName.trim(), patientLang, staffLang });
+      if (!navigator.onLine) throw new Error("offline");
+      // Creating a board needs the server once (after that the board works offline), so don't
+      // leave the button spinning forever if the connection is up but going nowhere.
+      const b = await Promise.race([
+        store.createBoard({ bedLabel: bedLabel.trim() || "Bed", patientName: patientName.trim(), patientLang, staffLang }),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("timeout")), 25_000)),
+      ]);
       setBoard(b);
     } catch (e) {
       console.error(e);
-      setError("The board couldn't be created. Check the connection and Firebase setup, then try again.");
+      const why = e instanceof Error ? e.message : "";
+      setError(
+        why === "offline" || why === "timeout"
+          ? "There's no internet connection. Setting up a board needs the internet once; after that the board keeps working without it. Connect and try again."
+          : /permission|app.?check|attestation/i.test(String(e))
+            ? "This device failed the security check, so the board couldn't be created. Try again in a normal browser such as Chrome or Safari, or ask IT to check App Check."
+            : "The board couldn't be created. Check the connection and try again.",
+      );
     } finally {
       setBusy(false);
     }

@@ -170,16 +170,21 @@ export async function composeFromTaps(
   const langs = unique([patientLang, staffLang]);
   const route = routeFor("compose", langs);
   const urgentByRule = taps.some((t) => t.urgent);
-  const offline = (): ComposeResult => {
+  const offline = (why?: string): ComposeResult => {
     const opts = composeOffline(taps);
     return {
       options: opts.map((o) => ({ patient: o, staff: o })),
       urgent: urgentByRule,
       source: "offline",
-      route: { ...route, reason: firebaseEnabled ? "No AI reachable right now, so the taps were joined without AI" : "Demo mode: Firebase isn't connected, so the taps were joined without AI" },
+      route: { ...route, reason: why ?? (firebaseEnabled ? "No AI reachable right now, so the taps were joined without AI" : "Demo mode: Firebase isn't connected, so the taps were joined without AI") },
     };
   };
   if (!firebaseEnabled) return offline();
+  // With no internet only an on-device model can help, so don't keep the patient waiting on
+  // a cloud call that can't succeed.
+  if (!navigator.onLine && (route.mode === InferenceMode.ONLY_IN_CLOUD || !hasBuiltInModel())) {
+    return offline("No internet, so the taps were joined without AI");
+  }
 
   const s = currentSettings();
   const prompt = [

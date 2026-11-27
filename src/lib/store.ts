@@ -43,6 +43,8 @@ export interface Message {
   taps?: string[];
   status: Status;
   createdAt: number;
+  /** Saved on this device but not yet confirmed by the server (no internet, or still sending). */
+  pending?: boolean;
 }
 
 export type NewMessage = Omit<Message, "id" | "createdAt" | "status">;
@@ -107,8 +109,10 @@ const firestoreStore: Store = {
   },
   watchMessages(code, cb) {
     const q = query(collection(firestore(), "boards", code, "messages"), orderBy("createdAt", "asc"), limit(300));
-    return onSnapshot(q, { includeMetadataChanges: false }, (snap) =>
-      cb(snap.docs.map((d) => fromMessageDoc(d.id, d.data()))),
+    // Metadata changes are included so each message reports whether the server has it yet:
+    // the bedside must never claim "sent" for a message still waiting for the internet.
+    return onSnapshot(q, { includeMetadataChanges: true }, (snap) =>
+      cb(snap.docs.map((d) => ({ ...fromMessageDoc(d.id, d.data({ serverTimestamps: "estimate" })), pending: d.metadata.hasPendingWrites }))),
     );
   },
   async addMessage(code, m) {
@@ -225,7 +229,9 @@ const localStore: Store = {
   },
   async addMessage(code, m) {
     const list = read<Message[]>(`hbt:msgs:${code}`, []);
-    list.push({ ...m, id: crypto.randomUUID(), status: "new", createdAt: Date.now() });
+    // Demo mode has no server, so it imitates one: while the browser is offline a message
+    // waits as "pending" and is delivered when the connection returns (see flushLocalPending).
+    list.push({ ...m, id: crypto.randomUUID(), status: "new", createdAt: Date.now(), pending: !navigator.onLine });
     write(`hbt:msgs:${code}`, list.slice(-300));
     localBump(code);
   },
@@ -245,3 +251,16 @@ const localStore: Store = {
 };
 
 export const store: Store = firebaseEnabled ? firestoreStore : localStore;
+
+// Demo mode: deliver messages that were waiting for the connection.
+function flushLocalPending() {
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith("hbt:msgs:")) continue;
+    const list = read<Message[]>(key, []);
+    if (!list.some((m) => m.pending)) continue;
+    write(key, list.map((m) => ({ ...m, pending: false })));
+    localBump(key.slice("hbt:msgs:".length));
+  }
+}
+if (typeof window !== "undefined") window.addEventListener("online", flushLocalPending);

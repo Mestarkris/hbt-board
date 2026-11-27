@@ -5,7 +5,7 @@ import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } f
 import { pressSwitch, useBlinkSwitch, useHoldToSelect, type BlinkStatus } from "../lib/access";
 import { composeFromTaps, hasBuiltInModel, warmOnDevice, type ComposeResult } from "../lib/ai";
 import { composeOffline } from "../lib/compose-offline";
-import { speak, usePrefs } from "../lib/device";
+import { alarmTone, speak, useOnline, usePrefs } from "../lib/device";
 import { firebaseEnabled } from "../lib/firebase";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
 import { RTL } from "../lib/languages";
@@ -139,7 +139,11 @@ function BedsideBoard({ board }: { board: Board }) {
     if (Date.now() - last < 2 * 60_000) return; // one alert per tile every 2 minutes
     alerted.current.set(t.id, Date.now());
     const text = composeOffline([t])[0];
-    setToast("The nurse has been alerted. You can keep tapping to say more.");
+    setToast(
+      navigator.onLine
+        ? "The nurse has been alerted. You can keep tapping to say more."
+        : "There's no internet, so the nurse station hasn't got this. Use the call bell or call out.",
+    );
     await store.addMessage(board.code, {
       author: "patient",
       authorName: board.patientName || undefined,
@@ -311,6 +315,52 @@ function BedsideBoard({ board }: { board: Board }) {
     setSent({ text: "The nurse has been called.", urgent: true });
   }
 
+  // Delivery. A message is only "sent" once the server has it. With no internet (or Wi-Fi that
+  // is up but going nowhere) messages wait on this tablet and send by themselves later, and the
+  // bedside says so plainly instead of promising help that isn't on its way.
+  const online = useOnline();
+  const waiting = messages.filter((m) => m.author === "patient" && m.pending);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!waiting.length) return;
+    const id = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [waiting.length]);
+  const stuck = waiting.filter((m) => !online || Date.now() - m.createdAt > STUCK_MS);
+  const delivery: Delivery = stuck.length ? "waiting" : waiting.length ? "sending" : "delivered";
+  const hadStuck = useRef(false);
+  useEffect(() => {
+    if (stuck.length) hadStuck.current = true;
+    else if (!waiting.length && hadStuck.current) {
+      hadStuck.current = false;
+      setToast("Delivered. The nurse station has your messages now.");
+    }
+  }, [stuck.length, waiting.length]);
+
+  // Room alarm: a danger message that can't reach the station is called out loud in the room,
+  // again and again, until it is delivered or someone at the bedside stops it.
+  const [silenced, setSilenced] = useState<Set<string>>(() => new Set());
+  const alarmFor = stuck.filter((m) => m.urgent && !silenced.has(m.id));
+  const alarmKey = alarmFor.map((m) => m.id).join("|");
+  const alarmText = alarmFor.at(-1)?.translated ?? "";
+  useEffect(() => {
+    if (!alarmKey) return;
+    const call = board.staffLang.startsWith("en") ? `Help please. ${alarmText}` : alarmText;
+    const ring = () => {
+      alarmTone();
+      window.setTimeout(() => speak(call, board.staffLang, 1), 1400);
+    };
+    ring();
+    const id = window.setInterval(ring, ALARM_EVERY_MS);
+    return () => {
+      window.clearInterval(id);
+      if (canCancelSpeech()) window.speechSynthesis.cancel();
+    };
+  }, [alarmKey, alarmText, board.staffLang]);
+  function stopAlarm() {
+    setSilenced((old) => new Set([...old, ...alarmFor.map((m) => m.id)]));
+  }
+
   // Replies from the nurse station or family, newest after the patient's last message.
   const reply = useMemo(() => latestReply(messages), [messages]);
   const spokenReply = useRef<string | null>(null);
@@ -326,6 +376,17 @@ function BedsideBoard({ board }: { board: Board }) {
 
   return (
     <div className={`board${scanning ? " scan-on" : ""}${prefs.holdToSelect ? " hold-on" : ""}`} ref={rootRef} dir={dir}>
+      {(stuck.length > 0 || !online) && (
+        <div className="undelivered" role="alert">
+          <strong>No connection to the nurse station.</strong>{" "}
+          {stuck.length === 0
+            ? "Messages will wait on this tablet and send by themselves when the connection is back."
+            : stuck.length === 1
+              ? "1 message is waiting on this tablet and will send by itself when the connection is back."
+              : `${stuck.length} messages are waiting on this tablet and will send by themselves when the connection is back.`}{" "}
+          For help now, use the call bell or call out.
+        </div>
+      )}
       <header className="topbar" data-scan-group>
         <Logo sub={false} />
         <div className="grow">
@@ -532,7 +593,21 @@ function BedsideBoard({ board }: { board: Board }) {
         </div>
       )}
 
-      {sent && <Sent {...sent} onDone={() => setSent(null)} />}
+      {sent && !alarmKey && <Sent {...sent} delivery={delivery} onDone={() => setSent(null)} />}
+
+      {alarmKey && (
+        <div className="room-alarm" role="alertdialog" aria-label="Help needed: message not delivered" data-no-hold>
+          <div className="room-alarm-card">
+            <div className="call-light urgent" aria-hidden="true" />
+            <p className="room-alarm-title">No internet: the nurse station hasn't got this</p>
+            <p className="said">"{alarmFor.at(-1)!.original}"</p>
+            <p>The tablet is calling out for help in the room and will keep trying to send.</p>
+            <button className="btn btn-primary" onClick={stopAlarm}>
+              Help is here, stop the alarm
+            </button>
+          </div>
+        </div>
+      )}
 
       <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} prefs={prefs} setPrefs={setPrefs}>
         <label className="toggle">
@@ -613,17 +688,35 @@ function TileGrid({ tiles, taps, onToggle }: { tiles: Tile[]; taps: Tile[]; onTo
   );
 }
 
-function Sent({ text, urgent, onDone }: { text: string; urgent: boolean; onDone: () => void }) {
+type Delivery = "delivered" | "sending" | "waiting";
+const STUCK_MS = 8000; // still not confirmed after this long: treat as no connection
+const ALARM_EVERY_MS = 10_000;
+const canCancelSpeech = () => typeof window !== "undefined" && "speechSynthesis" in window;
+
+function Sent({ text, urgent, delivery, onDone }: { text: string; urgent: boolean; delivery: Delivery; onDone: () => void }) {
+  // The parent re-renders often (messages, timers), so keep the latest callback in a ref
+  // instead of restarting the close timer on every render.
+  const done = useRef(onDone);
+  done.current = onDone;
+  const waiting = delivery === "waiting";
   useEffect(() => {
-    const id = window.setTimeout(onDone, 6000);
+    const id = window.setTimeout(() => done.current(), waiting ? 12_000 : 6000);
     return () => window.clearTimeout(id);
-  }, [onDone]);
+  }, [waiting]);
+  const line =
+    delivery === "waiting"
+      ? "Saved, but not delivered yet: there's no internet. It will send by itself when the connection is back. For help now, use the call bell."
+      : delivery === "sending"
+        ? "Sending to the nurse station…"
+        : urgent
+          ? "Marked urgent. The nurse station has been alerted."
+          : "Sent to the nurse station.";
   return (
-    <div className="sent" onClick={onDone} role="alertdialog" aria-label="Message sent">
+    <div className="sent" onClick={onDone} role="alertdialog" aria-label={waiting ? "Message not delivered yet" : "Message sent"}>
       <div className="sent-card">
-        <div className={`call-light${urgent ? " urgent" : ""}`} aria-hidden="true" />
+        <div className={`call-light${waiting ? " waiting" : urgent ? " urgent" : ""}`} aria-hidden="true" />
         <p className="said">"{text}"</p>
-        <p>{urgent ? "Marked urgent. The nurse station has been alerted." : "Sent to the nurse station."}</p>
+        <p aria-live="polite">{line}</p>
         <button className="btn btn-primary" onClick={onDone}>
           OK
         </button>

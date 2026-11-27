@@ -121,6 +121,7 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 - Every tile is spoken the moment it's tapped, so anyone in the room hears it at once; full sentences and replies are read aloud too
 - One tap sends: for a patient who can manage only a single tap, each tile is a whole message, spoken and sent after a 3-second window in which any touch undoes it
 - Nothing is lost on a refresh: a half-built message, or a one-tap message still counting down, is kept on the tablet and comes back after a refresh or restart (for 30 minutes), and the nurse station's "is writing" note always matches the screen
+- Honest when the internet is down: the bedside only says "sent" once the server has the message. Otherwise it says "Saved, but not delivered yet", shows how many messages are waiting, and they send by themselves when the connection returns. A danger message that can't get through sets off a loud alarm in the room that calls out for help every 10 seconds until it's delivered or someone taps "Help is here"
 - `prefers-reduced-motion` respected
 
 ## Safety and privacy
