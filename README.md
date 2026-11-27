@@ -120,6 +120,7 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 - Nothing depends on pressing "Say it": danger tiles (can't breathe, suction, chest pain, pain 8+/10) alert the nurse instantly, and a started message sends itself after 12 s of stillness and a 6 s countdown that any touch cancels. All timings are in Remote Config
 - Every tile is spoken the moment it's tapped, so anyone in the room hears it at once; full sentences and replies are read aloud too
 - One tap sends: for a patient who can manage only a single tap, each tile is a whole message, spoken and sent after a 3-second window in which any touch undoes it
+- Nothing is lost on a refresh: a half-built message, or a one-tap message still counting down, is kept on the tablet and comes back after a refresh or restart (for 30 minutes), and the nurse station's "is writing" note always matches the screen
 - `prefers-reduced-motion` respected
 
 ## Safety and privacy

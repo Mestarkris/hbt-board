@@ -43,7 +43,9 @@ function BedsideBoard({ board }: { board: Board }) {
   const [prefs, setPrefs] = usePrefs();
   const messages = useMessages(board.code);
   const [tab, setTab] = useState<TabId>("need");
-  const [taps, setTaps] = useState<Tile[]>([]);
+  // A refresh or a restart must not lose what the patient had started (see usePending).
+  const [restored] = useState(() => readPending(board.code));
+  const [taps, setTaps] = useState<Tile[]>(restored.taps);
   const [sheet, setSheet] = useState<null | { loading: true } | { loading: false; result: ComposeResult }>(null);
   const [chosen, setChosen] = useState(0);
   const [sent, setSent] = useState<null | { text: string; urgent: boolean }>(null);
@@ -86,7 +88,10 @@ function BedsideBoard({ board }: { board: Board }) {
   // One-tap mode: for a patient who can manage only a single tap, each tile is a whole
   // message. It is spoken at once and sent after a short window in which any touch undoes it.
   // Danger tiles skip the window: alertNow sends them immediately.
-  const [oneTap, setOneTap] = useState<null | { tile: Tile; n: number }>(null);
+  const [oneTap, setOneTap] = useState<null | { tile: Tile; n: number }>(() =>
+    restored.oneTap ? { tile: restored.oneTap, n: Math.max(1, Math.round(settings.one_tap_undo_s)) } : null,
+  );
+  usePending(board.code, taps, oneTap?.tile ?? null);
   function startOneTap(t: Tile) {
     const text = composeOffline([t])[0];
     if (prefs.speakAloud) speak(text, "en");
@@ -157,7 +162,8 @@ function BedsideBoard({ board }: { board: Board }) {
   // Share the half-built message with the nurse station, so a patient who stops halfway
   // is noticed. Debounced, and cleared when the message is sent or cleared.
   const draftKey = taps.map((t) => t.label).join("|");
-  const lastDraft = useRef("");
+  // Start from what the station already shows, so a stale draft left by a refresh is corrected.
+  const lastDraft = useRef(board.draft?.taps.join("|") ?? "");
   useEffect(() => {
     if (draftKey === lastDraft.current) return;
     const id = window.setTimeout(() => {
@@ -633,6 +639,35 @@ function latestReply(messages: Message[]): Message | null {
     return m;
   }
   return null;
+}
+
+// Unfinished work is kept on this tablet, so a refresh, a crash or the app being closed doesn't
+// wipe a half-built message or a one-tap message that was still counting down. Kept for 30
+// minutes; after that the moment has passed and the board starts clean.
+const PENDING_MAX_MS = 30 * 60_000;
+type Pending = { taps: Tile[]; oneTap: Tile | null; at: number };
+const pendingKey = (code: string) => `hbt:pending:${code}`;
+
+function readPending(code: string): { taps: Tile[]; oneTap: Tile | null } {
+  try {
+    const p = JSON.parse(localStorage.getItem(pendingKey(code)) || "null") as Pending | null;
+    if (!p || Date.now() - p.at > PENDING_MAX_MS) return { taps: [], oneTap: null };
+    const ok = (t: unknown): t is Tile => !!t && typeof (t as Tile).id === "string" && typeof (t as Tile).label === "string";
+    return { taps: Array.isArray(p.taps) ? p.taps.filter(ok).slice(0, MAX_TAPS) : [], oneTap: ok(p.oneTap) ? p.oneTap : null };
+  } catch {
+    return { taps: [], oneTap: null };
+  }
+}
+
+function usePending(code: string, taps: Tile[], oneTap: Tile | null) {
+  useEffect(() => {
+    try {
+      if (!taps.length && !oneTap) localStorage.removeItem(pendingKey(code));
+      else localStorage.setItem(pendingKey(code), JSON.stringify({ taps, oneTap, at: Date.now() } satisfies Pending));
+    } catch {
+      /* storage full or blocked: nothing more we can do */
+    }
+  }, [code, taps, oneTap]);
 }
 
 const AUTO_REASON = "Sent automatically: the patient stopped after tapping";
