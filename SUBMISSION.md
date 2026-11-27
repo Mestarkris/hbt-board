@@ -1,0 +1,80 @@
+# Devpost submission: HBT Board
+
+Paste-ready text for the #BuildHybridAI 2026 submission form. Replace the `[...]` links before submitting.
+
+---
+
+## Project name
+HBT Board: Hospital Bedside Talk Board
+
+## Tagline (short)
+Two taps, and the nurse knows: private on-device AI that gives a voice to hospital patients who can't speak, in any language.
+
+## Inspiration
+Every day, patients on ventilators, after strokes or after surgery lie awake and fully aware, but unable to say *"my chest hurts"*, *"I can't breathe"* or simply *"I'm scared"*. Hospitals hand them a laminated alphabet board, or an iPad app with a fixed list of English phrases. Research on ICU communication describes these tools as *tedious, slow and limited*. Requests made at 3 a.m. are lost at shift change, patients who speak Yoruba, Arabic or Tagalog are left out, and families have no idea what their relative is trying to say.
+
+We wanted a board that lets a weak patient say something *new* in two taps, keeps it private, and works when the ward Wi-Fi doesn't.
+
+## What it does
+- **Patient bedside board**: big picture tiles (*I need*, *I feel*, *Call*, *I want to know*), plus a **tap-the-body pain map** with a 0–10 scale. Two or three taps become a full sentence, offered in three phrasings (plain, polite, urgent), read aloud, and sent to the nurse station.
+- **Instant answers**: Yes / No / Not sure / Thank you, and a one-tap **Call nurse** button, all without waiting for AI.
+- **Switch scanning**: a row-by-row amber highlight, so a patient who can press only one switch or key can still use every tile.
+- **Nurse station**: every bed on one screen, urgent calls first with a chime, *On my way* / *Mark done*, replies **translated and read aloud in the patient's language**, and an **AI shift-handover note**.
+- **Family view**: follow the conversation and send comfort from anywhere, read aloud at the bedside.
+- **16 languages**, night-ward dim mode, three text sizes, high contrast, and full offline support.
+
+## How we built it: hybrid AI with Firebase AI Logic
+All AI goes through **Firebase AI Logic** with hybrid inference, and a routing rule decides where each request runs:
+
+| Task | Mode | Why |
+|---|---|---|
+| Composing sentences from taps, when both languages are supported on-device | `PREFER_ON_DEVICE` (Gemini Nano in Chrome, cloud fallback) | Private bedside words stay on the device; fast, free, works offline |
+| Composing or translating for languages Nano doesn't handle (Yoruba, Hausa, Igbo, Amharic…) | `ONLY_IN_CLOUD` | Nobody is left out because of their language |
+| Shift handover summary | `PREFER_IN_CLOUD` | Reads a whole shift; nobody is waiting at the bedside |
+| No AI reachable at all | Offline composer | Joins only the phrases tapped, so it never invents anything |
+
+Both paths return structured JSON (`responseSchema` in the cloud, `responseConstraint` on-device). Every message records **where its AI ran** (from `response.inferenceSource`) and **why**, shown as a badge, so the hybrid behaviour is visible to nurses and judges. The on-device model download starts on the first tap, with progress shown in the header.
+
+**Other Firebase products:**
+- **App Check** (reCAPTCHA Enterprise) on every AI Logic, Firestore and Remote Config call, protecting the Gemini quota.
+- **Authentication**: anonymous sign-in, because a patient who can't speak shouldn't need a password.
+- **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, and make messages append-only.
+- **Remote Config**: change the cloud model, which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed and ward banner, live, without a redeploy.
+- **Firebase Hosting** for the installable PWA.
+
+Stack: React 19, TypeScript, Vite, vite-plugin-pwa, Firebase JS SDK 13.
+
+## Challenges we ran into
+- **Safety first**: an AI model must never hide an emergency. Urgency comes from fixed rules (breathing, chest pain, suction, pain ≥ 8/10) as well as from the model. The prompt forbids adding symptoms the patient didn't tap, and the patient always confirms the sentence before it's sent.
+- **Language coverage**: Gemini Nano supports a handful of languages, so the language-aware routing (driven by Remote Config) became the core of the design rather than an afterthought.
+- **Motor impairment**: big touch targets weren't enough; we added row-column switch scanning.
+- **Offline**: we combined on-device AI, Firestore's persistent cache and non-blocking writes, so the bedside never waits on the network.
+
+## Accomplishments we're proud of
+- A message from 2–3 taps in about a second, on-device.
+- A Yoruba-speaking patient and an English-speaking nurse can hold a conversation in both directions.
+- It works with one switch, in the dark, with no Wi-Fi.
+
+## What we learned
+Hybrid AI isn't only a fallback; it's a design decision you make per task. Privacy and latency suit the bedside, while long-context summarising suits the cloud.
+
+## What's next
+- An Android build with Gemini Nano on-device through Firebase AI Logic, plus iOS with Apple Foundation Models
+- Eye-gaze selection using the tablet camera
+- Clinician-reviewed tile sets for ICU, stroke and paediatric wards
+- A pilot with a teaching hospital ward
+
+## Built with
+firebase-ai-logic, gemini-nano, gemini, firebase-app-check, firebase-authentication, cloud-firestore, firebase-remote-config, firebase-hosting, react, typescript, vite, pwa
+
+## Links
+- Live app: [https://YOUR-PROJECT.web.app]
+- Source: [https://github.com/YOUR-NAME/hbt-board]
+- Demo video: [YouTube link]
+
+## Testing instructions for judges
+1. Open the live app in **desktop Chrome**, choose **Set up a bedside board**, and pick a patient language.
+2. Tap *Pain* → *Chest* → *7* → *Add*, then *Call* → *Nurse*, then **Say it**. The badge shows whether the sentence was made **on this device** or in the **cloud**.
+3. Click **Open nurse station** (it opens in a new tab), press *On my way*, and type a reply. It appears and is read aloud on the bedside tab, translated.
+4. Set the patient language to **Yoruba** to see the automatic cloud routing.
+5. Turn off Wi-Fi and send another message. It is saved and syncs when you reconnect.
