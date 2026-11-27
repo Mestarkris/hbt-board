@@ -111,6 +111,13 @@
       },
       "description": "Seconds before the nurse station marks a half-built message as stalled.",
       "valueType": "NUMBER"
+    },
+    "one_tap_undo_s": {
+      "defaultValue": {
+        "value": "3"
+      },
+      "description": "One-tap mode: seconds the patient has to undo before a single tile is sent.",
+      "valueType": "NUMBER"
     }
   }
 }

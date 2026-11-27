@@ -372,6 +372,7 @@ function MessageRow({
         <SourceBadge source={m.source} />
         {m.routeReason.startsWith("Sent automatically") && <span className="badge badge-auto">Sent by itself</span>}
         {m.routeReason.startsWith("Danger tile") && <span className="badge badge-auto">Instant alert</span>}
+        {m.routeReason.startsWith("One-tap mode") && <span className="badge badge-auto">One tap</span>}
         {fromPatient && <span className={`status status-${m.status}`}>{statusLabel}</span>}
       </div>
       <p className="main" lang={fromPatient ? board.staffLang : undefined}>

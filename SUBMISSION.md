@@ -20,6 +20,7 @@ We wanted a board that lets a weak patient say something *new* in two taps, keep
 - **Instant answers**: Yes / No / Not sure / Thank you, and a one-tap **Call nurse** button, all without waiting for AI.
 - **Switch scanning**: a row-by-row amber highlight, so a patient who can press only one switch or key can still use every tile.
 - **Nothing waits on "Say it"**: a patient in distress may manage one tap and nothing more. Danger tiles (*Can't breathe*, *Suction*, chest pain, pain 8+/10) alert the nurse the instant they're tapped. If a patient starts a message and goes still, a big countdown appears and the message **sends itself**; any touch cancels it. The nurse station shows the half-built message live and flags a patient who **stopped halfway**, with a chime.
+- **Every tile speaks the moment it's tapped**, and a **one tap sends** mode turns each tile into a whole message for patients who can manage only a single tap, with a 3-second undo.
 - **Hold to select** for shaky hands (stray taps are ignored), and a **blink switch** (beta) that turns a long blink, seen by the tablet camera, into the scanning switch. The camera is processed on the device only.
 - **Nurse station**: every bed on one screen, urgent calls first with a chime, *On my way* / *Mark done*, replies **translated and read aloud in the patient's language**, and an **AI shift-handover note**.
 - **Family view**: follow the conversation and send comfort from anywhere, read aloud at the bedside.

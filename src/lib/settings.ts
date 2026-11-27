@@ -24,6 +24,8 @@ export interface WardSettings {
   auto_send_idle_s: number;
   /** Length of the "Sending in…" countdown the patient can cancel with any tap. */
   auto_send_countdown_s: number;
+  /** One-tap mode: seconds to undo before a single tile is sent. */
+  one_tap_undo_s: number;
   /** How long a finger must rest on a tile when "Hold to select" is on. */
   hold_to_select_ms: number;
   /** How long both eyes must stay closed to count as a deliberate blink. */
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: WardSettings = {
   scan_interval_s: 1.6,
   auto_send_idle_s: 12,
   auto_send_countdown_s: 6,
+  one_tap_undo_s: 3,
   hold_to_select_ms: 1000,
   blink_hold_ms: 600,
   draft_stalled_s: 20,

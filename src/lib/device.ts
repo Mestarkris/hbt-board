@@ -47,6 +47,8 @@ export interface Prefs {
   highContrast: boolean;
   /** Send a started message by itself when the patient stops touching the screen. */
   autoSend: boolean;
+  /** Each tile is a whole message: one tap speaks it and sends it after a short undo window. */
+  oneTapSend: boolean;
   /** Tiles need a steady 1-second press, so tremor and accidental taps are ignored. */
   holdToSelect: boolean;
   /** Use a long blink, seen by the tablet camera, as the scanning switch. */
@@ -60,6 +62,7 @@ const DEFAULT_PREFS: Prefs = {
   speakAloud: true,
   highContrast: false,
   autoSend: true,
+  oneTapSend: false,
   holdToSelect: false,
   blinkSwitch: false,
 };

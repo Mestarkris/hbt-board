@@ -68,14 +68,61 @@ function BedsideBoard({ board }: { board: Board }) {
 
   function add(t: Tile) {
     warmOnce();
+    if (prefs.oneTapSend) return startOneTap(t);
+    if (prefs.speakAloud) speak(spokenLabel(t), "en");
     if (t.urgent) void alertNow(t);
     setTaps((old) => (old.length >= MAX_TAPS ? old : [...old, t]));
   }
   function toggle(t: Tile) {
     warmOnce();
+    if (prefs.oneTapSend) return startOneTap(t);
     const adding = !taps.some((x) => x.id === t.id);
+    // Say the tile the moment it's tapped, so anyone in the room hears it at once.
+    if (adding && prefs.speakAloud) speak(spokenLabel(t), "en");
     if (adding && t.urgent) void alertNow(t);
     setTaps((old) => (old.some((x) => x.id === t.id) ? old.filter((x) => x.id !== t.id) : old.length >= MAX_TAPS ? old : [...old, t]));
+  }
+
+  // One-tap mode: for a patient who can manage only a single tap, each tile is a whole
+  // message. It is spoken at once and sent after a short window in which any touch undoes it.
+  // Danger tiles skip the window: alertNow sends them immediately.
+  const [oneTap, setOneTap] = useState<null | { tile: Tile; n: number }>(null);
+  function startOneTap(t: Tile) {
+    const text = composeOffline([t])[0];
+    if (prefs.speakAloud) speak(text, "en");
+    if (t.urgent) {
+      void alertNow(t);
+      setSent({ text, urgent: true });
+      return;
+    }
+    setOneTap({ tile: t, n: Math.max(1, Math.round(settings.one_tap_undo_s)) });
+  }
+  useEffect(() => {
+    if (!oneTap) return;
+    if (oneTap.n <= 0) {
+      const t = oneTap.tile;
+      setOneTap(null);
+      void sendOneTap(t);
+      return;
+    }
+    const id = window.setTimeout(() => setOneTap((o) => (o ? { ...o, n: o.n - 1 } : o)), 1000);
+    return () => window.clearTimeout(id);
+  }, [oneTap]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function sendOneTap(t: Tile) {
+    const text = composeOffline([t])[0];
+    await store.addMessage(board.code, {
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: text,
+      originalLang: "en",
+      translated: text,
+      translatedLang: "en",
+      urgent: !!t.urgent,
+      source: "offline",
+      routeReason: "One-tap mode: sent from a single tile",
+      taps: [t.label],
+    });
+    setSent({ text, urgent: !!t.urgent });
   }
 
   // Danger tiles (can't breathe, suction, severe or chest pain) alert the nurse the moment
@@ -154,10 +201,17 @@ function BedsideBoard({ board }: { board: Board }) {
   // sentence is sent, built only from what was tapped, so nothing is invented.
   const [poke, setPoke] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
+  // While a countdown is showing, the touch that stops it must not also press a tile
+  // underneath, so a short "Stopped" card stays up to absorb that touch.
+  const [stopped, setStopped] = useState(false);
+  const counting = useRef(false);
+  counting.current = countdown !== null || oneTap !== null;
   useEffect(() => {
     const bump = () => {
+      if (counting.current) setStopped(true);
       setPoke((p) => p + 1);
       setCountdown(null);
+      setOneTap(null);
     };
     window.addEventListener("pointerdown", bump, true);
     window.addEventListener("keydown", bump, true);
@@ -186,6 +240,12 @@ function BedsideBoard({ board }: { board: Board }) {
     const id = window.setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
     return () => window.clearTimeout(id);
   }, [countdown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!stopped) return;
+    const id = window.setTimeout(() => setStopped(false), 1200);
+    return () => window.clearTimeout(id);
+  }, [stopped]);
 
   const autoPreview = sheet && !sheet.loading ? sheet.result.options[chosen]?.patient : composeOffline(taps)[0];
 
@@ -354,7 +414,7 @@ function BedsideBoard({ board }: { board: Board }) {
         <div className="strip-inner">
           <div className="chips" aria-live="polite" aria-label="Your message so far">
             {taps.length === 0 ? (
-              <span className="empty">Tap two or three tiles to build a message.</span>
+              <span className="empty">{prefs.oneTapSend ? "One tap sends: tap a tile and it is said and sent to the nurse." : "Tap two or three tiles to build a message."}</span>
             ) : (
               taps.map((t, i) => (
                 <span className="chip" key={t.id + i}>
@@ -432,6 +492,27 @@ function BedsideBoard({ board }: { board: Board }) {
         </div>
       )}
 
+      {oneTap && (
+        <div className="countdown" role="alertdialog" aria-label="Sending this tile">
+          <div className="countdown-card">
+            <div className="countdown-num" aria-live="assertive">
+              {oneTap.n}
+            </div>
+            <p className="countdown-title">Sending to the nurse…</p>
+            <p className="said">"{composeOffline([oneTap.tile])[0]}"</p>
+            <p>Touch anywhere to undo.</p>
+          </div>
+        </div>
+      )}
+
+      {stopped && !oneTap && countdown === null && (
+        <div className="countdown" role="status" aria-label="Stopped">
+          <div className="countdown-card">
+            <p className="countdown-title">Stopped. Nothing was sent.</p>
+          </div>
+        </div>
+      )}
+
       {countdown !== null && (
         <div className="countdown" role="alertdialog" aria-label="Sending automatically">
           <div className="countdown-card">
@@ -463,6 +544,14 @@ function BedsideBoard({ board }: { board: Board }) {
             <small>If a started message is left for {settings.auto_send_idle_s} seconds, it is sent after a countdown</small>
           </span>
           <input type="checkbox" checked={prefs.autoSend} onChange={(e) => setPrefs({ autoSend: e.target.checked })} />
+        </label>
+        <label className="toggle">
+          <span>
+            <strong>One tap sends</strong>
+            <br />
+            <small>For patients who can manage only one tap: each tile is spoken and sent on its own, with {settings.one_tap_undo_s} seconds to undo</small>
+          </span>
+          <input type="checkbox" checked={prefs.oneTapSend} onChange={(e) => setPrefs({ oneTapSend: e.target.checked })} />
         </label>
         <label className="toggle">
           <span>
@@ -565,4 +654,9 @@ function BlinkIndicator({ status, videoRef }: { status: BlinkStatus; videoRef: R
       <span>{BLINK_TEXT[status]}</span>
     </div>
   );
+}
+
+/** What the tablet says when a tile is tapped: "Chest pain 7/10" becomes "Chest pain, 7 out of 10". */
+function spokenLabel(t: Tile): string {
+  return t.label.replace(/\s*pain (\d+)\/10$/, " pain, $1 out of 10");
 }

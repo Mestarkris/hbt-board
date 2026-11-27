@@ -141,6 +141,7 @@ export async function refreshSettings(): Promise<WardSettings> {
     // auto_send_idle_s may be set to 0 on purpose (off), so only fall back when the key is missing.
     auto_send_idle_s: getValue(rc, "auto_send_idle_s").getSource() === "static" ? DEFAULT_SETTINGS.auto_send_idle_s : getValue(rc, "auto_send_idle_s").asNumber(),
     auto_send_countdown_s: getValue(rc, "auto_send_countdown_s").asNumber() || DEFAULT_SETTINGS.auto_send_countdown_s,
+    one_tap_undo_s: getValue(rc, "one_tap_undo_s").asNumber() || DEFAULT_SETTINGS.one_tap_undo_s,
     hold_to_select_ms: getValue(rc, "hold_to_select_ms").asNumber() || DEFAULT_SETTINGS.hold_to_select_ms,
     blink_hold_ms: getValue(rc, "blink_hold_ms").asNumber() || DEFAULT_SETTINGS.blink_hold_ms,
     draft_stalled_s: getValue(rc, "draft_stalled_s").asNumber() || DEFAULT_SETTINGS.draft_stalled_s,

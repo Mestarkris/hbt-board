@@ -118,7 +118,8 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 - Hold to select: a tile counts only after a steady 1-second press, with a filling bar, so tremor and stray taps are ignored
 - Blink switch (beta): MediaPipe Face Landmarker watches the front camera on the device only; both eyes closed for ~0.6 s presses the scanning switch. No video is stored or sent
 - Nothing depends on pressing "Say it": danger tiles (can't breathe, suction, chest pain, pain 8+/10) alert the nurse instantly, and a started message sends itself after 12 s of stillness and a 6 s countdown that any touch cancels. All timings are in Remote Config
-- Every sentence can be read aloud; replies are spoken automatically in the patient's language
+- Every tile is spoken the moment it's tapped, so anyone in the room hears it at once; full sentences and replies are read aloud too
+- One tap sends: for a patient who can manage only a single tap, each tile is a whole message, spoken and sent after a 3-second window in which any touch undoes it
 - `prefers-reduced-motion` respected
 
 ## Safety and privacy
