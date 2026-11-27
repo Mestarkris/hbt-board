@@ -94,9 +94,10 @@ const composeJsonSchema = {
 
 const cache = new Map<string, GenerativeModel>();
 
-function model(route: Route, langs: string[], json: boolean): GenerativeModel {
+function model(route: Route, langs: string[], json: boolean, cloudModel?: string): GenerativeModel {
   const s = currentSettings();
-  const key = [route.mode, s.cloud_model, json, ...langs].join("|");
+  const cloud = cloudModel || s.cloud_model;
+  const key = [route.mode, cloud, json, ...langs].join("|");
   const hit = cache.get(key);
   if (hit) return hit;
   const ai = getAI(firebaseApp(), { backend: new GoogleAIBackend() });
@@ -104,7 +105,7 @@ function model(route: Route, langs: string[], json: boolean): GenerativeModel {
   const m = getGenerativeModel(ai, {
     mode: route.mode,
     inCloudParams: {
-      model: s.cloud_model,
+      model: cloud,
       generationConfig: json
         ? { responseMimeType: "application/json", responseSchema: composeSchema, temperature: 0.4 }
         : { temperature: 0.3 },
@@ -141,6 +142,24 @@ export function hasBuiltInModel(): boolean {
   return typeof (globalThis as { LanguageModel?: unknown }).LanguageModel !== "undefined";
 }
 
+/**
+ * Run a prompt through the hybrid model. If the cloud model is overloaded or slow, retry
+ * once on the lighter fallback model (both set in Remote Config) so the bedside never stalls.
+ */
+async function generate(route: Route, langs: string[], json: boolean, prompt: string) {
+  const s = currentSettings();
+  const withTimeout = <T,>(p: Promise<T>, ms: number) =>
+    Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("AI timed out")), ms))]);
+  try {
+    return await withTimeout(model(route, langs, json).generateContent(prompt), s.ai_timeout_s * 1000);
+  } catch (e) {
+    const fallback = s.cloud_fallback_model;
+    if (!fallback || fallback === s.cloud_model) throw e;
+    console.warn(`[HBT] ${s.cloud_model} failed, retrying on ${fallback}`, e);
+    return await withTimeout(model(route, langs, json, fallback).generateContent(prompt), s.ai_timeout_s * 1000);
+  }
+}
+
 // ---------- Tasks ----------
 
 export async function composeFromTaps(
@@ -174,7 +193,7 @@ export async function composeFromTaps(
   ].join("\n");
 
   try {
-    const res = await model(route, langs, true).generateContent(prompt);
+    const res = await generate(route, langs, true, prompt);
     const parsed = parseCompose(res.response.text());
     if (!parsed.options.length) return offline();
     return {
@@ -201,13 +220,13 @@ export async function translateReply(
   }
   const prompt = [
     `Translate this message from a hospital nurse or family member into ${lang(toLang).name}.`,
-    "Keep it warm, simple and short, as if read aloud to a tired patient. Reply with the translation only.",
+    "Keep it warm, simple and short, as if read aloud to a tired patient. Reply with the translation only: plain text, no emoji, no markdown.",
     "",
     text,
   ].join("\n");
   try {
-    const res = await model(route, unique([fromLang, toLang]), false).generateContent(prompt);
-    return { text: res.response.text().trim() || text, source: sourceOf(res.response.inferenceSource, route), route };
+    const res = await generate(route, unique([fromLang, toLang]), false, prompt);
+    return { text: plain(res.response.text()) || text, source: sourceOf(res.response.inferenceSource, route), route };
   } catch (e) {
     console.warn("[HBT] translate failed", e);
     return { text, source: "offline", route: { ...route, reason: "Translation unavailable offline, shown as typed" } };
@@ -234,13 +253,13 @@ export async function handoverSummary(lines: LogLine[], staffLang: string): Prom
   const route = routeFor("handover", [staffLang]);
   const prompt = [
     currentSettings().handover_prompt,
-    `Write in ${lang(staffLang).name}.`,
+    `Write in ${lang(staffLang).name}. Plain text only: start each point with "• ", no markdown, no asterisks.`,
     "Log:",
     ...lines.map((l) => `${time(l.at)} | ${l.from} | ${l.text}${l.urgent ? " | URGENT" : ""}${l.status ? ` | ${l.status}` : ""}`),
   ].join("\n");
   try {
-    const res = await model(route, [staffLang], false).generateContent(prompt);
-    return { text: res.response.text().trim(), source: sourceOf(res.response.inferenceSource, route) };
+    const res = await generate(route, [staffLang], false, prompt);
+    return { text: plain(res.response.text()) || fallback(), source: sourceOf(res.response.inferenceSource, route) };
   } catch (e) {
     console.warn("[HBT] handover failed", e);
     return { text: fallback(), source: "offline" };
@@ -248,6 +267,17 @@ export async function handoverSummary(lines: LogLine[], staffLang: string): Prom
 }
 
 // ---------- helpers ----------
+
+/** Model text is read aloud and shown as-is, so strip markdown marks and stray emoji. */
+export function plain(raw: string): string {
+  return raw
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/^\s*[*-]\s+/gm, "• ")
+    .replace(/^#+\s*/gm, "")
+    .replace(/\p{Extended_Pictographic}\uFE0F?\s?/gu, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+}
 
 function sourceOf(src: string | undefined, route: Route): AISource {
   if (src === "in_cloud" || src === "on_device") return src;
@@ -261,7 +291,7 @@ export function parseCompose(raw: string): { options: Phrasing[]; urgent: boolea
     const options = Array.isArray(j.options)
       ? j.options
           .filter((o: unknown): o is Phrasing => !!o && typeof (o as Phrasing).patient === "string")
-          .map((o: Phrasing) => ({ patient: o.patient.trim(), staff: (o.staff || o.patient).trim() }))
+          .map((o: Phrasing) => ({ patient: plain(o.patient), staff: plain(o.staff || o.patient) }))
           .filter((o: Phrasing) => o.patient)
       : [];
     return { options, urgent: Boolean(j.urgent) };

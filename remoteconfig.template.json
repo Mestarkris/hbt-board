@@ -7,6 +7,20 @@
       "description": "Cloud Gemini model used when a request runs in the cloud.",
       "valueType": "STRING"
     },
+    "cloud_fallback_model": {
+      "defaultValue": {
+        "value": "gemini-3.5-flash-lite"
+      },
+      "description": "Lighter cloud model tried once when cloud_model is overloaded or too slow.",
+      "valueType": "STRING"
+    },
+    "ai_timeout_s": {
+      "defaultValue": {
+        "value": "15"
+      },
+      "description": "Seconds to wait for one AI answer before trying the fallback model.",
+      "valueType": "NUMBER"
+    },
     "on_device_languages": {
       "defaultValue": {
         "value": "en,es,ja"

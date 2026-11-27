@@ -4,6 +4,8 @@
 
 HBT Board is a web app (installable PWA) for hospital patients who can't speak: on a ventilator, after a stroke or surgery, or too weak to talk. They tap two or three picture tiles, and **Firebase AI Logic** turns those taps into a clear sentence. The sentence is read aloud at the bedside and lands on the nurse station in the care team's language. The AI runs **on the device with Gemini Nano** whenever it can, and moves to the cloud automatically when it can't.
 
+**Try it live:** https://hbt-board-4920.web.app (open it in desktop Chrome for on-device Gemini Nano).
+
 Built for **#BuildHybridAI 2026**.
 
 ---

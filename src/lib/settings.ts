@@ -4,6 +4,10 @@
 
 export interface WardSettings {
   cloud_model: string;
+  /** Lighter cloud model tried once when cloud_model is overloaded or times out. */
+  cloud_fallback_model: string;
+  /** Seconds to wait for one AI answer before falling back. */
+  ai_timeout_s: number;
   /** Languages the on-device model is trusted with. Everything else is routed to the cloud. */
   on_device_languages: string[];
   /** Languages offered in the language picker. */
@@ -22,6 +26,8 @@ export interface WardSettings {
 
 export const DEFAULT_SETTINGS: WardSettings = {
   cloud_model: "gemini-3.8-flash",
+  cloud_fallback_model: "gemini-3.5-flash-lite",
+  ai_timeout_s: 15,
   on_device_languages: ["en", "es", "ja"],
   enabled_languages: ["en", "es", "ja", "fr", "pt", "ar", "hi", "zh", "de", "sw", "yo", "ha", "ig", "pcm", "am", "tl"],
   inference_mode: "prefer_on_device",

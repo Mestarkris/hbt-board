@@ -183,24 +183,28 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
   }
   if (!board) return <div className="thinking">Loading bed…</div>;
 
-  async function reply(t: string, status?: { id: string; status: Status }) {
+  async function reply(t: string, status?: { id: string; status: Status }, fromBox = false) {
     if (!board || !t.trim()) return;
     setSending(true);
-    if (status) void store.setStatus(code, status.id, status.status);
-    const tr = await translateReply(t.trim(), board.staffLang, board.patientLang);
-    await store.addMessage(code, {
-      author: "nurse",
-      authorName: nurseName || undefined,
-      original: t.trim(),
-      originalLang: board.staffLang,
-      translated: tr.text,
-      translatedLang: board.patientLang,
-      urgent: false,
-      source: tr.source,
-      routeReason: tr.route.reason,
-    });
-    setText("");
-    setSending(false);
+    try {
+      if (status) void store.setStatus(code, status.id, status.status);
+      const tr = await translateReply(t.trim(), board.staffLang, board.patientLang);
+      await store.addMessage(code, {
+        author: "nurse",
+        authorName: nurseName || undefined,
+        original: t.trim(),
+        originalLang: board.staffLang,
+        translated: tr.text,
+        translatedLang: board.patientLang,
+        urgent: false,
+        source: tr.source,
+        routeReason: tr.route.reason,
+      });
+      // Only clear the box when its own text was sent, so a quick reply never wipes a draft.
+      if (fromBox) setText((cur) => (cur.trim() === t.trim() ? "" : cur));
+    } finally {
+      setSending(false);
+    }
   }
 
   async function makeHandover() {
@@ -274,7 +278,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
         className="composer"
         onSubmit={(e) => {
           e.preventDefault();
-          void reply(text);
+          void reply(text, undefined, true);
         }}
       >
         <label className="sr-only" htmlFor="reply">

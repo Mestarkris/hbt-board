@@ -44,21 +44,24 @@ export function FamilyView({ code }: { code: string }) {
   async function send(t: string) {
     if (!board || !t.trim()) return;
     setSending(true);
-    // Family write in the patient's language; the care team gets a translation.
-    const tr = await translateReply(t.trim(), board.patientLang, board.staffLang);
-    await store.addMessage(code, {
-      author: "family",
-      authorName: name.trim() || undefined,
-      original: tr.text,
-      originalLang: board.staffLang,
-      translated: t.trim(),
-      translatedLang: board.patientLang,
-      urgent: false,
-      source: tr.source,
-      routeReason: tr.route.reason,
-    });
-    setText("");
-    setSending(false);
+    try {
+      // Family write in the patient's language; the care team gets a translation.
+      const tr = await translateReply(t.trim(), board.patientLang, board.staffLang);
+      await store.addMessage(code, {
+        author: "family",
+        authorName: name.trim() || undefined,
+        original: tr.text,
+        originalLang: board.staffLang,
+        translated: t.trim(),
+        translatedLang: board.patientLang,
+        urgent: false,
+        source: tr.source,
+        routeReason: tr.route.reason,
+      });
+      setText((cur) => (cur.trim() === t.trim() ? "" : cur));
+    } finally {
+      setSending(false);
+    }
   }
 
   return (

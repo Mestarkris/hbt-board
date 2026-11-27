@@ -129,6 +129,8 @@ export async function refreshSettings(): Promise<WardSettings> {
       .filter(Boolean);
   settings = {
     cloud_model: str("cloud_model") || DEFAULT_SETTINGS.cloud_model,
+    cloud_fallback_model: str("cloud_fallback_model") || DEFAULT_SETTINGS.cloud_fallback_model,
+    ai_timeout_s: getValue(rc, "ai_timeout_s").asNumber() || DEFAULT_SETTINGS.ai_timeout_s,
     on_device_languages: list("on_device_languages"),
     enabled_languages: list("enabled_languages"),
     inference_mode: str("inference_mode") || DEFAULT_SETTINGS.inference_mode,

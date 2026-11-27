@@ -1,6 +1,6 @@
 # Devpost submission: HBT Board
 
-Paste-ready text for the #BuildHybridAI 2026 submission form. Replace the `[...]` links before submitting.
+Paste-ready text for the #BuildHybridAI 2026 submission form. Add your demo video link before submitting.
 
 ---
 
@@ -39,7 +39,7 @@ Both paths return structured JSON (`responseSchema` in the cloud, `responseConst
 - **App Check** (reCAPTCHA Enterprise) on every AI Logic, Firestore and Remote Config call, protecting the Gemini quota.
 - **Authentication**: anonymous sign-in, because a patient who can't speak shouldn't need a password.
 - **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, and make messages append-only.
-- **Remote Config**: change the cloud model, which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed and ward banner, live, without a redeploy.
+- **Remote Config**: change the cloud model (with an automatic fallback model when it's overloaded), which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed and ward banner, live, without a redeploy.
 - **Firebase Hosting** for the installable PWA.
 
 Stack: React 19, TypeScript, Vite, vite-plugin-pwa, Firebase JS SDK 13.
@@ -68,8 +68,8 @@ Hybrid AI isn't only a fallback; it's a design decision you make per task. Priva
 firebase-ai-logic, gemini-nano, gemini, firebase-app-check, firebase-authentication, cloud-firestore, firebase-remote-config, firebase-hosting, react, typescript, vite, pwa
 
 ## Links
-- Live app: [https://YOUR-PROJECT.web.app]
-- Source: [https://github.com/YOUR-NAME/hbt-board]
+- Live app: https://hbt-board-4920.web.app
+- Source: https://github.com/Mestarkris/hbt-board
 - Demo video: [YouTube link]
 
 ## Testing instructions for judges
