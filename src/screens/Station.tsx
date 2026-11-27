@@ -3,7 +3,7 @@ import { Nurse } from "../characters/Characters";
 import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, timeAgo } from "../components/common";
 import { handoverSummary, translateReply, type AISource } from "../lib/ai";
 import { chime, go, usePrefs } from "../lib/device";
-import { useBoard, useJoin, useMessages } from "../lib/hooks";
+import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
 import { lang } from "../lib/languages";
 import { normaliseCode, store, type Board, type Message, type Status } from "../lib/store";
 
@@ -15,6 +15,36 @@ const loadBeds = (): string[] => {
     return [];
   }
 };
+
+/** Re-render every few seconds so "stopped halfway" appears without new data arriving. */
+function useNow(ms = 5000): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+/** The patient's half-built message: live while they tap, amber once they've stopped. */
+function useDraft(board: Board | null): null | { taps: string[]; stalled: boolean; since: number } {
+  const settings = useWardSettings();
+  const now = useNow();
+  const d = board?.draft;
+  if (!d || !d.taps.length) return null;
+  return { taps: d.taps, since: d.at, stalled: now - d.at > settings.draft_stalled_s * 1000 };
+}
+
+function DraftNote({ draft, name, compact }: { draft: NonNullable<ReturnType<typeof useDraft>>; name: string; compact?: boolean }) {
+  return (
+    <span className={`draft${draft.stalled ? " stalled" : ""}${compact ? " compact" : ""}`} role="status">
+      <strong>{draft.stalled ? `${name} stopped halfway` : `${name} is writing`}</strong>
+      {compact ? " " : ": "}
+      {draft.taps.join(" + ")}
+      {draft.stalled && !compact && <> · {timeAgo(draft.since)}. Go and check on them.</>}
+    </span>
+  );
+}
 
 const QUICK_REPLIES = ["I'm coming now.", "Please wait 5 minutes, I'm coming.", "Yes.", "No.", "Your family is on the way.", "Try to rest. You are safe."];
 
@@ -131,6 +161,12 @@ function BedCard({ code, current, onSelect, onAlert }: { code: string; current: 
   const msgs = useMessages(joined === "ok" ? code : undefined);
   const open = msgs.filter((m) => m.author === "patient" && m.urgent && m.status !== "done" && m.status !== "coming");
   const last = [...msgs].reverse().find((m) => m.author === "patient");
+  const draft = useDraft(board);
+  // Chime once when a patient stops halfway through a message.
+  const stalled = !!draft?.stalled;
+  useEffect(() => {
+    if (stalled) chime();
+  }, [stalled]);
 
   // Chime once per new urgent message.
   const seen = useRef<Set<string> | null>(null);
@@ -142,13 +178,17 @@ function BedCard({ code, current, onSelect, onAlert }: { code: string; current: 
   }, [open.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <button role="listitem" className={`bed${open.length ? " alert" : ""}`} aria-current={current} onClick={onSelect}>
+    <button role="listitem" className={`bed${open.length ? " alert" : ""}${draft?.stalled ? " stalled" : ""}`} aria-current={current} onClick={onSelect}>
       <span className="top">
         <strong>{board?.bedLabel ?? (joined === "missing" ? "Unknown code" : "Loading…")}</strong>
         {open.length > 0 ? <span className="badge badge-urgent">{open.length} urgent</span> : <small>{code}</small>}
       </span>
       {board?.patientName && <small>{board.patientName} · speaks {lang(board.patientLang).name}</small>}
-      <span className="last">{last ? `${last.translated} · ${timeAgo(last.createdAt)}` : "No messages yet"}</span>
+      {draft ? (
+        <DraftNote draft={draft} name={board?.patientName || "Patient"} compact />
+      ) : (
+        <span className="last">{last ? `${last.translated} · ${timeAgo(last.createdAt)}` : "No messages yet"}</span>
+      )}
     </button>
   );
 }
@@ -160,6 +200,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [handover, setHandover] = useState<null | { loading: boolean; text?: string; source?: AISource }>(null);
+  const draft = useDraft(board);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -232,6 +273,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
           <p style={{ color: "var(--ink-3)", fontSize: "0.88rem" }}>
             Speaks {lang(board.patientLang).name}. Replies are translated and read aloud at the bedside. Code {board.code}.
           </p>
+          {draft && <DraftNote draft={draft} name={board.patientName || "The patient"} />}
         </div>
         <div style={{ display: "flex", gap: "0.5rem" }}>
           <button className="btn btn-sm" onClick={() => void makeHandover()} disabled={handover?.loading}>
@@ -328,6 +370,8 @@ function MessageRow({
         <span>{timeAgo(m.createdAt)}</span>
         {m.urgent && <span className="badge badge-urgent">Urgent</span>}
         <SourceBadge source={m.source} />
+        {m.routeReason.startsWith("Sent automatically") && <span className="badge badge-auto">Sent by itself</span>}
+        {m.routeReason.startsWith("Danger tile") && <span className="badge badge-auto">Instant alert</span>}
         {fromPatient && <span className={`status status-${m.status}`}>{statusLabel}</span>}
       </div>
       <p className="main" lang={fromPatient ? board.staffLang : undefined}>

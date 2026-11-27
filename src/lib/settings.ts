@@ -20,6 +20,16 @@ export interface WardSettings {
   urgent_pain_level: number;
   /** Seconds between highlight steps in switch-scanning mode. */
   scan_interval_s: number;
+  /** Seconds of no touch, with a message started, before the auto-send countdown appears. 0 turns it off. */
+  auto_send_idle_s: number;
+  /** Length of the "Sending in…" countdown the patient can cancel with any tap. */
+  auto_send_countdown_s: number;
+  /** How long a finger must rest on a tile when "Hold to select" is on. */
+  hold_to_select_ms: number;
+  /** How long both eyes must stay closed to count as a deliberate blink. */
+  blink_hold_ms: number;
+  /** Seconds before the nurse station marks a half-built message as stalled. */
+  draft_stalled_s: number;
   /** Show the hospital's own banner text on the bedside board, e.g. ward name. */
   ward_banner: string;
 }
@@ -44,5 +54,10 @@ export const DEFAULT_SETTINGS: WardSettings = {
   ].join(" "),
   urgent_pain_level: 8,
   scan_interval_s: 1.6,
+  auto_send_idle_s: 12,
+  auto_send_countdown_s: 6,
+  hold_to_select_ms: 1000,
+  blink_hold_ms: 600,
+  draft_stalled_s: 20,
   ward_banner: "",
 };

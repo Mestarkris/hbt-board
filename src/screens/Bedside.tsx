@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Patient } from "../characters/Characters";
 import { BodyMap } from "../components/BodyMap";
 import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } from "../components/common";
+import { pressSwitch, useBlinkSwitch, useHoldToSelect, type BlinkStatus } from "../lib/access";
 import { composeFromTaps, hasBuiltInModel, warmOnDevice, type ComposeResult } from "../lib/ai";
+import { composeOffline } from "../lib/compose-offline";
 import { speak, usePrefs } from "../lib/device";
 import { firebaseEnabled } from "../lib/firebase";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
@@ -50,7 +52,11 @@ function BedsideBoard({ board }: { board: Board }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const dir = RTL.has(board.patientLang) ? "rtl" : "ltr";
 
-  useScanner(prefs.scanning && !drawer, settings.scan_interval_s * 1000, rootRef);
+  // The blink switch drives switch scanning, so it turns scanning on with it.
+  const scanning = prefs.scanning || prefs.blinkSwitch;
+  useScanner(scanning && !drawer, settings.scan_interval_s * 1000, rootRef);
+  useHoldToSelect(prefs.holdToSelect && !drawer, settings.hold_to_select_ms, rootRef);
+  const blink = useBlinkSwitch(prefs.blinkSwitch && !drawer, settings.blink_hold_ms, pressSwitch);
 
   // Download Gemini Nano on the first tap (Chrome requires a user gesture).
   const warmed = useRef(false);
@@ -62,12 +68,57 @@ function BedsideBoard({ board }: { board: Board }) {
 
   function add(t: Tile) {
     warmOnce();
+    if (t.urgent) void alertNow(t);
     setTaps((old) => (old.length >= MAX_TAPS ? old : [...old, t]));
   }
   function toggle(t: Tile) {
     warmOnce();
+    const adding = !taps.some((x) => x.id === t.id);
+    if (adding && t.urgent) void alertNow(t);
     setTaps((old) => (old.some((x) => x.id === t.id) ? old.filter((x) => x.id !== t.id) : old.length >= MAX_TAPS ? old : [...old, t]));
   }
+
+  // Danger tiles (can't breathe, suction, severe or chest pain) alert the nurse the moment
+  // they're tapped. A patient in distress may never manage "Say it", so nothing waits on it.
+  const alerted = useRef(new Map<string, number>());
+  const [toast, setToast] = useState<string | null>(null);
+  async function alertNow(t: Tile) {
+    const last = alerted.current.get(t.id) ?? 0;
+    if (Date.now() - last < 2 * 60_000) return; // one alert per tile every 2 minutes
+    alerted.current.set(t.id, Date.now());
+    const text = composeOffline([t])[0];
+    setToast("The nurse has been alerted. You can keep tapping to say more.");
+    await store.addMessage(board.code, {
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: text,
+      originalLang: "en",
+      translated: text,
+      translatedLang: "en",
+      urgent: true,
+      source: "offline",
+      routeReason: "Danger tile: the nurse was alerted the moment it was tapped",
+      taps: [t.label],
+    });
+  }
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 7000);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  // Share the half-built message with the nurse station, so a patient who stops halfway
+  // is noticed. Debounced, and cleared when the message is sent or cleared.
+  const draftKey = taps.map((t) => t.label).join("|");
+  const lastDraft = useRef("");
+  useEffect(() => {
+    if (draftKey === lastDraft.current) return;
+    const id = window.setTimeout(() => {
+      lastDraft.current = draftKey;
+      store.setDraft(board.code, draftKey ? draftKey.split("|") : []);
+    }, 800);
+    return () => window.clearTimeout(id);
+  }, [draftKey, board.code]);
 
   async function compose() {
     if (!taps.length) return;
@@ -78,7 +129,7 @@ function BedsideBoard({ board }: { board: Board }) {
     if (prefs.speakAloud) speak(result.options[0]?.patient ?? "", board.patientLang);
   }
 
-  async function send(result: ComposeResult, i: number) {
+  async function send(result: ComposeResult, i: number, auto = false) {
     const o = result.options[i];
     await store.addMessage(board.code, {
       author: "patient",
@@ -89,13 +140,74 @@ function BedsideBoard({ board }: { board: Board }) {
       translatedLang: board.staffLang,
       urgent: result.urgent,
       source: result.source,
-      routeReason: result.route.reason,
+      routeReason: auto ? `${AUTO_REASON} (${result.route.reason.toLowerCase()})` : result.route.reason,
       taps: taps.map((t) => t.label),
     });
     setSheet(null);
     setTaps([]);
     setSent({ text: o.patient, urgent: result.urgent });
     if (prefs.speakAloud) speak(o.patient, board.patientLang);
+  }
+
+  // Auto-send. If the patient has started a message and then stops touching the screen,
+  // a large countdown appears; any touch, key or switch press cancels it. At zero the plain
+  // sentence is sent, built only from what was tapped, so nothing is invented.
+  const [poke, setPoke] = useState(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  useEffect(() => {
+    const bump = () => {
+      setPoke((p) => p + 1);
+      setCountdown(null);
+    };
+    window.addEventListener("pointerdown", bump, true);
+    window.addEventListener("keydown", bump, true);
+    return () => {
+      window.removeEventListener("pointerdown", bump, true);
+      window.removeEventListener("keydown", bump, true);
+    };
+  }, []);
+  const idleS = settings.auto_send_idle_s;
+  const autoReady = prefs.autoSend && idleS > 0 && !sent && !drawer && ((taps.length > 0 && !sheet) || (!!sheet && !sheet.loading));
+  useEffect(() => {
+    if (!autoReady) {
+      setCountdown(null);
+      return;
+    }
+    const id = window.setTimeout(() => setCountdown(Math.max(1, Math.round(settings.auto_send_countdown_s))), idleS * 1000);
+    return () => window.clearTimeout(id);
+  }, [autoReady, poke, idleS, settings.auto_send_countdown_s, taps.length]);
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown <= 0) {
+      setCountdown(null);
+      void autoSend();
+      return;
+    }
+    const id = window.setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [countdown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const autoPreview = sheet && !sheet.loading ? sheet.result.options[chosen]?.patient : composeOffline(taps)[0];
+
+  async function autoSend() {
+    if (sheet && !sheet.loading) return send(sheet.result, chosen, true);
+    if (!taps.length) return;
+    const text = composeOffline(taps)[0];
+    await store.addMessage(board.code, {
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: text,
+      originalLang: "en",
+      translated: text,
+      translatedLang: "en",
+      urgent: taps.some((t) => t.urgent),
+      source: "offline",
+      routeReason: `${AUTO_REASON} (taps joined without AI)`,
+      taps: taps.map((t) => t.label),
+    });
+    setTaps([]);
+    setSent({ text, urgent: taps.some((t) => t.urgent) });
+    if (prefs.speakAloud) speak(text, "en");
   }
 
   // Yes / No / Thank you: say it instantly, no AI round trip, and log it.
@@ -147,7 +259,7 @@ function BedsideBoard({ board }: { board: Board }) {
   const urgentTapped = taps.some((t) => t.urgent);
 
   return (
-    <div className={`board${prefs.scanning ? " scan-on" : ""}`} ref={rootRef} dir={dir}>
+    <div className={`board${scanning ? " scan-on" : ""}${prefs.holdToSelect ? " hold-on" : ""}`} ref={rootRef} dir={dir}>
       <header className="topbar" data-scan-group>
         <Logo sub={false} />
         <div className="grow">
@@ -162,7 +274,8 @@ function BedsideBoard({ board }: { board: Board }) {
           </div>
         </div>
         <DemoBadge />
-        <button className="btn btn-sm" onClick={() => setDrawer(true)} aria-label="Display settings">
+        {prefs.blinkSwitch && <BlinkIndicator status={blink.status} videoRef={blink.videoRef} />}
+        <button className="btn btn-sm" onClick={() => setDrawer(true)} aria-label="Display settings" data-no-hold>
           Display
         </button>
         <button className="btn btn-call" onClick={() => void callNurse()}>
@@ -186,7 +299,20 @@ function BedsideBoard({ board }: { board: Board }) {
           </div>
         )}
 
-        {prefs.scanning && <p className="scan-hint">Switch scanning is on. Press your switch or the space bar when the amber outline is on what you want.</p>}
+        {toast && (
+          <div className="alert-toast" role="alert">
+            <span aria-hidden="true">🔔</span> {toast}
+          </div>
+        )}
+
+        {scanning && (
+          <p className="scan-hint">
+            {prefs.blinkSwitch
+              ? "Blink switch is on. Close your eyes slowly, for about a second, when the amber outline is on what you want."
+              : "Switch scanning is on. Press your switch or the space bar when the amber outline is on what you want."}
+          </p>
+        )}
+        {prefs.holdToSelect && !scanning && <p className="scan-hint">Hold your finger on a tile until the bar fills to choose it.</p>}
 
         <div className="quick" data-scan-group>
           {QUICK.map((t) => (
@@ -306,6 +432,19 @@ function BedsideBoard({ board }: { board: Board }) {
         </div>
       )}
 
+      {countdown !== null && (
+        <div className="countdown" role="alertdialog" aria-label="Sending automatically">
+          <div className="countdown-card">
+            <div className="countdown-num" aria-live="assertive">
+              {countdown}
+            </div>
+            <p className="countdown-title">Sending to the nurse…</p>
+            {autoPreview && <p className="said">"{autoPreview}"</p>}
+            <p>Touch anywhere to stop.</p>
+          </div>
+        </div>
+      )}
+
       {sent && <Sent {...sent} onDone={() => setSent(null)} />}
 
       <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} prefs={prefs} setPrefs={setPrefs}>
@@ -316,6 +455,30 @@ function BedsideBoard({ board }: { board: Board }) {
             <small>For patients who can press only one button</small>
           </span>
           <input type="checkbox" checked={prefs.scanning} onChange={(e) => setPrefs({ scanning: e.target.checked })} />
+        </label>
+        <label className="toggle">
+          <span>
+            <strong>Send when I stop</strong>
+            <br />
+            <small>If a started message is left for {settings.auto_send_idle_s} seconds, it is sent after a countdown</small>
+          </span>
+          <input type="checkbox" checked={prefs.autoSend} onChange={(e) => setPrefs({ autoSend: e.target.checked })} />
+        </label>
+        <label className="toggle">
+          <span>
+            <strong>Hold to select</strong>
+            <br />
+            <small>For shaky hands: a tile counts only after a steady press, so stray taps are ignored</small>
+          </span>
+          <input type="checkbox" checked={prefs.holdToSelect} onChange={(e) => setPrefs({ holdToSelect: e.target.checked })} />
+        </label>
+        <label className="toggle">
+          <span>
+            <strong>Blink switch (beta)</strong>
+            <br />
+            <small>A long blink selects. Uses the front camera on this tablet only; no video is saved or sent</small>
+          </span>
+          <input type="checkbox" checked={prefs.blinkSwitch} onChange={(e) => setPrefs({ blinkSwitch: e.target.checked })} />
         </label>
         <div className="field">
           <span style={{ fontWeight: 700 }}>Family code</span>
@@ -381,4 +544,25 @@ function latestReply(messages: Message[]): Message | null {
     return m;
   }
   return null;
+}
+
+const AUTO_REASON = "Sent automatically: the patient stopped after tapping";
+
+const BLINK_TEXT: Record<BlinkStatus, string> = {
+  off: "Blink switch off",
+  loading: "Starting camera…",
+  "no-camera": "Camera blocked: allow it in the browser",
+  error: "Blink switch couldn't start",
+  "no-face": "Can't see your face",
+  watching: "Watching for a long blink",
+  closed: "Eyes closed…",
+};
+
+function BlinkIndicator({ status, videoRef }: { status: BlinkStatus; videoRef: RefObject<HTMLVideoElement | null> }) {
+  return (
+    <div className={`blink-pill blink-${status}`} role="status" aria-live="polite">
+      <video ref={videoRef} className="blink-cam" muted playsInline aria-hidden="true" />
+      <span>{BLINK_TEXT[status]}</span>
+    </div>
+  );
 }

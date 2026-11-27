@@ -45,9 +45,24 @@ export interface Prefs {
   scanning: boolean;
   speakAloud: boolean;
   highContrast: boolean;
+  /** Send a started message by itself when the patient stops touching the screen. */
+  autoSend: boolean;
+  /** Tiles need a steady 1-second press, so tremor and accidental taps are ignored. */
+  holdToSelect: boolean;
+  /** Use a long blink, seen by the tablet camera, as the scanning switch. */
+  blinkSwitch: boolean;
 }
 
-const DEFAULT_PREFS: Prefs = { textSize: "large", night: false, scanning: false, speakAloud: true, highContrast: false };
+const DEFAULT_PREFS: Prefs = {
+  textSize: "large",
+  night: false,
+  scanning: false,
+  speakAloud: true,
+  highContrast: false,
+  autoSend: true,
+  holdToSelect: false,
+  blinkSwitch: false,
+};
 
 function loadPrefs(): Prefs {
   try {

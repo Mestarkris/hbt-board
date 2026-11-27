@@ -98,7 +98,7 @@ export function SettingsDrawer({
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="drawer" onClick={onClose}>
+    <div className="drawer" onClick={onClose} data-no-hold>
       <div className="drawer-panel" role="dialog" aria-modal="true" aria-label="Display settings" ref={ref} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <h2>Display</h2>

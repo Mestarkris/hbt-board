@@ -28,7 +28,8 @@ Existing ICU communication apps (VidaTalk, SmallTalk ICU, ICU Communication App,
 | No way to say *where* or *how much* it hurts | **Tap-the-body pain map** with a 0–10 scale. Chest pain or 8+/10 is flagged urgent automatically |
 | iPad only | **Any browser**: tablet, cheap Android phone, laptop. Installs like an app (PWA) |
 | English only | **16 languages**. Common ones run on-device; Yoruba, Hausa, Igbo, Amharic and others route to the cloud |
-| Patient can't press small buttons | **Switch scanning**: row-by-row highlight for patients who can press only one switch or key |
+| Patient can't press small buttons | **Switch scanning**: row-by-row highlight for patients who can press only one switch or key. **Hold to select** ignores tremor and stray taps. A **blink switch** turns a long blink, seen by the tablet camera, into the switch |
+| Patient too distressed to finish | **Danger tiles alert the nurse the moment they're tapped**. A started message **sends itself** after a cancellable countdown, and the nurse station shows the half-built message live, flagging a patient who **stopped halfway** |
 | Lost at shift change | **Shared care log** in Firestore plus an **AI shift-handover note** |
 | Nurse can't answer in the patient's language | Nurse replies are **translated and read aloud** at the bedside |
 | Family left out | **Family view**: follow messages and send words of comfort from anywhere |
@@ -43,7 +44,7 @@ Existing ICU communication apps (VidaTalk, SmallTalk ICU, ICU Communication App,
 | **App Check** | reCAPTCHA Enterprise attestation on every AI Logic, Firestore and Remote Config call, so nobody can drain the AI quota from outside the app. |
 | **Authentication** | Anonymous sign-in: no account or password for a patient who can't speak. The anonymous uid is what security rules use to scope each board. |
 | **Cloud Firestore** | Boards and messages, synced in real time between bedside, nurse station and family. Persistent local cache keeps the bedside working offline. Security rules: only members of a board can read it; you can add only yourself; messages can't be edited or deleted. |
-| **Remote Config** | Ward settings changed live without a redeploy: cloud model name, which languages run on-device, inference mode, the AI prompts, urgent pain threshold, switch-scanning speed and ward banner. |
+| **Remote Config** | Ward settings changed live without a redeploy: cloud model name, which languages run on-device, inference mode, the AI prompts, urgent pain threshold, switch-scanning speed, auto-send and hold timings, blink length, and ward banner. |
 | **Hosting** | Serves the PWA. |
 
 ### The hybrid routing rule (`src/lib/ai.ts → routeFor`)
@@ -114,6 +115,9 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 - Atkinson Hyperlegible Next, designed by the Braille Institute for low-vision readers
 - Tiles at least 7rem tall; three text sizes; high-contrast and night themes
 - Full keyboard use and visible focus; row-column switch scanning (space or enter selects, escape steps back)
+- Hold to select: a tile counts only after a steady 1-second press, with a filling bar, so tremor and stray taps are ignored
+- Blink switch (beta): MediaPipe Face Landmarker watches the front camera on the device only; both eyes closed for ~0.6 s presses the scanning switch. No video is stored or sent
+- Nothing depends on pressing "Say it": danger tiles (can't breathe, suction, chest pain, pain 8+/10) alert the nurse instantly, and a started message sends itself after 12 s of stillness and a 6 s countdown that any touch cancels. All timings are in Remote Config
 - Every sentence can be read aloud; replies are spoken automatically in the patient's language
 - `prefers-reduced-motion` respected
 

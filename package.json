@@ -1,12 +1,14 @@
 {
   "name": "hbt-board",
   "version": "1.0.0",
-  "description": "HBT Board — Hospital Bedside Talk Board. Hybrid on-device + cloud AI with Firebase AI Logic.",
+  "description": "HBT Board \u2014 Hospital Bedside Talk Board. Hybrid on-device + cloud AI with Firebase AI Logic.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "predev": "node scripts/copy-mediapipe.mjs",
+    "prebuild": "node scripts/copy-mediapipe.mjs"
   },
   "keywords": [],
   "author": "",
@@ -14,6 +16,7 @@
   "type": "module",
   "dependencies": {
     "@fontsource/atkinson-hyperlegible-next": "^5.3.0",
+    "@mediapipe/tasks-vision": "1.2.3",
     "firebase": "^13.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

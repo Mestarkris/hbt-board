@@ -76,6 +76,41 @@
       },
       "description": "Optional text shown under the bed name, e.g. the ward name.",
       "valueType": "STRING"
+    },
+    "auto_send_idle_s": {
+      "defaultValue": {
+        "value": "12"
+      },
+      "description": "Seconds of no touch, with a message started, before the bedside shows the auto-send countdown. 0 turns auto-send off.",
+      "valueType": "NUMBER"
+    },
+    "auto_send_countdown_s": {
+      "defaultValue": {
+        "value": "6"
+      },
+      "description": "Length of the cancellable 'Sending in\u2026' countdown.",
+      "valueType": "NUMBER"
+    },
+    "hold_to_select_ms": {
+      "defaultValue": {
+        "value": "1000"
+      },
+      "description": "How long a finger must rest on a tile when Hold to select is on.",
+      "valueType": "NUMBER"
+    },
+    "blink_hold_ms": {
+      "defaultValue": {
+        "value": "600"
+      },
+      "description": "How long both eyes must stay closed to count as a deliberate blink (blink switch).",
+      "valueType": "NUMBER"
+    },
+    "draft_stalled_s": {
+      "defaultValue": {
+        "value": "20"
+      },
+      "description": "Seconds before the nurse station marks a half-built message as stalled.",
+      "valueType": "NUMBER"
     }
   }
 }

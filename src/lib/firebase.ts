@@ -138,6 +138,12 @@ export async function refreshSettings(): Promise<WardSettings> {
     handover_prompt: str("handover_prompt") || DEFAULT_SETTINGS.handover_prompt,
     urgent_pain_level: getValue(rc, "urgent_pain_level").asNumber() || DEFAULT_SETTINGS.urgent_pain_level,
     scan_interval_s: getValue(rc, "scan_interval_s").asNumber() || DEFAULT_SETTINGS.scan_interval_s,
+    // auto_send_idle_s may be set to 0 on purpose (off), so only fall back when the key is missing.
+    auto_send_idle_s: getValue(rc, "auto_send_idle_s").getSource() === "static" ? DEFAULT_SETTINGS.auto_send_idle_s : getValue(rc, "auto_send_idle_s").asNumber(),
+    auto_send_countdown_s: getValue(rc, "auto_send_countdown_s").asNumber() || DEFAULT_SETTINGS.auto_send_countdown_s,
+    hold_to_select_ms: getValue(rc, "hold_to_select_ms").asNumber() || DEFAULT_SETTINGS.hold_to_select_ms,
+    blink_hold_ms: getValue(rc, "blink_hold_ms").asNumber() || DEFAULT_SETTINGS.blink_hold_ms,
+    draft_stalled_s: getValue(rc, "draft_stalled_s").asNumber() || DEFAULT_SETTINGS.draft_stalled_s,
     ward_banner: str("ward_banner"),
   };
   listeners.forEach((fn) => fn(settings));

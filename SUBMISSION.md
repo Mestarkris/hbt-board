@@ -19,6 +19,8 @@ We wanted a board that lets a weak patient say something *new* in two taps, keep
 - **Patient bedside board**: big picture tiles (*I need*, *I feel*, *Call*, *I want to know*), plus a **tap-the-body pain map** with a 0–10 scale. Two or three taps become a full sentence, offered in three phrasings (plain, polite, urgent), read aloud, and sent to the nurse station.
 - **Instant answers**: Yes / No / Not sure / Thank you, and a one-tap **Call nurse** button, all without waiting for AI.
 - **Switch scanning**: a row-by-row amber highlight, so a patient who can press only one switch or key can still use every tile.
+- **Nothing waits on "Say it"**: a patient in distress may manage one tap and nothing more. Danger tiles (*Can't breathe*, *Suction*, chest pain, pain 8+/10) alert the nurse the instant they're tapped. If a patient starts a message and goes still, a big countdown appears and the message **sends itself**; any touch cancels it. The nurse station shows the half-built message live and flags a patient who **stopped halfway**, with a chime.
+- **Hold to select** for shaky hands (stray taps are ignored), and a **blink switch** (beta) that turns a long blink, seen by the tablet camera, into the scanning switch. The camera is processed on the device only.
 - **Nurse station**: every bed on one screen, urgent calls first with a chime, *On my way* / *Mark done*, replies **translated and read aloud in the patient's language**, and an **AI shift-handover note**.
 - **Family view**: follow the conversation and send comfort from anywhere, read aloud at the bedside.
 - **16 languages**, night-ward dim mode, three text sizes, high contrast, and full offline support.
@@ -47,7 +49,7 @@ Stack: React 19, TypeScript, Vite, vite-plugin-pwa, Firebase JS SDK 13.
 ## Challenges we ran into
 - **Safety first**: an AI model must never hide an emergency. Urgency comes from fixed rules (breathing, chest pain, suction, pain ≥ 8/10) as well as from the model. The prompt forbids adding symptoms the patient didn't tap, and the patient always confirms the sentence before it's sent.
 - **Language coverage**: Gemini Nano supports a handful of languages, so the language-aware routing (driven by Remote Config) became the core of the design rather than an afterthought.
-- **Motor impairment**: big touch targets weren't enough; we added row-column switch scanning.
+- **Motor impairment and distress**: big touch targets weren't enough. We added switch scanning, hold to select and a blink switch, and we removed the need to confirm in an emergency: danger tiles alert instantly, and an unfinished message sends itself after a cancellable countdown.
 - **Offline**: we combined on-device AI, Firestore's persistent cache and non-blocking writes, so the bedside never waits on the network.
 
 ## Accomplishments we're proud of
@@ -60,7 +62,7 @@ Hybrid AI isn't only a fallback; it's a design decision you make per task. Priva
 
 ## What's next
 - An Android build with Gemini Nano on-device through Firebase AI Logic, plus iOS with Apple Foundation Models
-- Eye-gaze selection using the tablet camera
+- Full eye-gaze pointing using the tablet camera (the blink switch is the first step)
 - Clinician-reviewed tile sets for ICU, stroke and paediatric wards
 - A pilot with a teaching hospital ward
 

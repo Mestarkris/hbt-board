@@ -25,6 +25,8 @@ export interface Board {
   patientLang: string;
   staffLang: string;
   createdAt: number;
+  /** What the patient has tapped but not sent yet, shown live at the nurse station. */
+  draft?: { taps: string[]; at: number } | null;
 }
 
 export interface Message {
@@ -53,6 +55,8 @@ export interface Store {
   watchMessages(code: string, cb: (m: Message[]) => void): () => void;
   addMessage(code: string, m: NewMessage): Promise<void>;
   setStatus(code: string, id: string, status: Status): Promise<void>;
+  /** Share the half-built message (tile labels) with the care team; [] clears it. */
+  setDraft(code: string, taps: string[]): void;
 }
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -120,12 +124,24 @@ const firestoreStore: Store = {
   async setStatus(code, id, status) {
     void updateDoc(doc(firestore(), "boards", code, "messages", id), { status });
   },
+  setDraft(code, taps) {
+    void updateDoc(doc(firestore(), "boards", code), {
+      draft: taps.length ? { taps: taps.slice(0, 10), at: serverTimestamp() } : null,
+    }).catch(() => undefined);
+  },
 };
 
 function toMillis(v: unknown): number {
   if (v instanceof Timestamp) return v.toMillis();
   if (typeof v === "number") return v;
   return Date.now(); // pending server timestamp
+}
+
+function fromDraft(v: unknown): Board["draft"] {
+  if (!v || typeof v !== "object") return null;
+  const d = v as { taps?: unknown; at?: unknown };
+  const taps = Array.isArray(d.taps) ? d.taps.map(String) : [];
+  return taps.length ? { taps, at: toMillis(d.at) } : null;
 }
 
 function fromBoardDoc(id: string, d: Record<string, unknown>): Board {
@@ -136,6 +152,7 @@ function fromBoardDoc(id: string, d: Record<string, unknown>): Board {
     patientLang: String(d.patientLang ?? "en"),
     staffLang: String(d.staffLang ?? "en"),
     createdAt: toMillis(d.createdAt),
+    draft: fromDraft(d.draft),
   };
 }
 
@@ -218,6 +235,11 @@ const localStore: Store = {
       `hbt:msgs:${code}`,
       list.map((m) => (m.id === id ? { ...m, status } : m)),
     );
+    localBump(code);
+  },
+  setDraft(code, taps) {
+    const b = read<Board | null>(`hbt:board:${code}`, null);
+    if (b) write(`hbt:board:${code}`, { ...b, draft: taps.length ? { taps: taps.slice(0, 10), at: Date.now() } : null });
     localBump(code);
   },
 };

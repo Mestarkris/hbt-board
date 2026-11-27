@@ -15,6 +15,11 @@ service cloud.firestore {
     function isMember(code) {
       return signedIn() && request.auth.uid in board(code).data.members;
     }
+    // The half-built message shown live at the nurse station: null, or up to 10 tile labels.
+    function validDraft(d) {
+      return d == null || (d is map && d.keys().hasOnly(['taps', 'at'])
+        && d.taps is list && d.taps.size() <= 10 && d.at == request.time);
+    }
     function validRole(r) {
       return r in ['patient', 'nurse', 'family'];
     }
@@ -34,7 +39,9 @@ service cloud.firestore {
         // a member edits board details, but not the member list
         (request.auth.uid in resource.data.members
           && request.resource.data.members == resource.data.members
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang', 'draft'])
+          && (!('draft' in request.resource.data.diff(resource.data).affectedKeys())
+            || validDraft(request.resource.data.draft)))
         ||
         // anyone who knows the code adds (or updates) only their own membership
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
