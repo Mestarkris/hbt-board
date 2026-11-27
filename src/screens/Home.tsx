@@ -3,12 +3,14 @@ import type React from "react";
 import { Family, Nurse, Patient } from "../characters/Characters";
 import { DemoBadge, Logo } from "../components/common";
 import { HeroScene } from "../components/HeroScene";
-import { go } from "../lib/device";
+import { forgetBed, go, rememberedBed } from "../lib/device";
 import { normaliseCode } from "../lib/store";
 
 export function Home() {
   const [famCode, setFamCode] = useState("");
   const [nurseCode, setNurseCode] = useState("");
+  const [bedCode, setBedCode] = useState("");
+  const [bed, setBed] = useState(rememberedBed);
   const roles = useRef<HTMLDivElement>(null);
 
   // Each role card plays its little scene once, when the cards first scroll into view.
@@ -46,6 +48,27 @@ export function Home() {
       </header>
 
       <main className="page">
+        {bed && (
+          <section className="back-to-bed" aria-label="This tablet's bedside board">
+            <Patient size={96} mood="calm" />
+            <div className="text">
+              <strong>This tablet is {bed.label}'s bedside board.</strong>
+              <span>Tap the button to go back to the picture board.</span>
+            </div>
+            <button className="btn btn-call" onClick={() => go(`/bed/${bed.code}`)} autoFocus>
+              Back to the board
+            </button>
+            <button
+              className="btn btn-sm btn-ghost forget"
+              onClick={() => {
+                forgetBed();
+                setBed(null);
+              }}
+            >
+              Not this bed? Forget it
+            </button>
+          </section>
+        )}
         <section className="hero">
           <div>
             <h1>Two taps, and the nurse knows.</h1>
@@ -78,9 +101,33 @@ export function Home() {
                 <h3>Patient bedside</h3>
                 <p>Big picture tiles, a pain map, and yes/no buttons. Works with one switch for patients who can barely move.</p>
               </div>
-              <button className="btn btn-primary" onClick={() => go("/setup")}>
-                Set up a bed
-              </button>
+              <div className="role-actions">
+                <form
+                  className="join"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (bedCode.length === 6) go(`/bed/${bedCode}`);
+                  }}
+                >
+                  <label className="sr-only" htmlFor="bed-code">
+                    Bed code
+                  </label>
+                  <input
+                    id="bed-code"
+                    className="input"
+                    placeholder="Bed code"
+                    value={bedCode}
+                    onChange={(e) => setBedCode(normaliseCode(e.target.value))}
+                    autoComplete="off"
+                  />
+                  <button className="btn" disabled={bedCode.length !== 6} aria-label="Open bedside board">
+                    Open
+                  </button>
+                </form>
+                <button className="btn btn-primary" onClick={() => go("/setup")}>
+                  Set up a new bed
+                </button>
+              </div>
             </div>
 
             <div className="role" style={{ "--i": 1 } as React.CSSProperties}>

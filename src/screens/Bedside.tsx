@@ -5,7 +5,7 @@ import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } f
 import { pressSwitch, useBlinkSwitch, useHoldToSelect, type BlinkStatus } from "../lib/access";
 import { composeFromTaps, hasBuiltInModel, warmOnDevice, type ComposeResult } from "../lib/ai";
 import { composeOffline } from "../lib/compose-offline";
-import { alarmTone, speak, useBattery, useOnline, usePrefs, useWakeLock } from "../lib/device";
+import { alarmTone, forgetBed, go, rememberBed, speak, useBattery, useOnline, usePrefs, useWakeLock } from "../lib/device";
 import { firebaseEnabled } from "../lib/firebase";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
 import { RTL } from "../lib/languages";
@@ -26,6 +26,8 @@ export function Bedside({ code }: { code: string }) {
 }
 
 function Missing({ code }: { code: string }) {
+  // A board that no longer exists shouldn't keep offering itself on the home page.
+  useEffect(() => forgetBed(code), [code]);
   return (
     <main className="page empty-state">
       <Patient size={220} mood="worried" />
@@ -42,6 +44,7 @@ function BedsideBoard({ board }: { board: Board }) {
   const settings = useWardSettings();
   const [prefs, setPrefs] = usePrefs();
   const messages = useMessages(board.code);
+  useEffect(() => rememberBed(board.code, board.bedLabel), [board.code, board.bedLabel]);
   const [tab, setTab] = useState<TabId>("need");
   // A refresh or a restart must not lose what the patient had started (see usePending).
   const [restored] = useState(() => readPending(board.code));
@@ -426,7 +429,7 @@ function BedsideBoard({ board }: { board: Board }) {
         </div>
       )}
       <header className="topbar" data-scan-group>
-        <Logo sub={false} />
+        <Logo sub={false} link={false} />
         <div className="grow">
           <div className="who">
             {board.bedLabel}
@@ -695,7 +698,41 @@ function BedsideBoard({ board }: { board: Board }) {
           </div>
           <span className="hint">Family enter this on the HBT Board home screen to follow and send messages.</span>
         </div>
+        <LeaveBoard />
       </SettingsDrawer>
+    </div>
+  );
+}
+
+/** For staff: take this tablet off the bed. Two steps, so a patient can't do it by accident. */
+function LeaveBoard() {
+  const [sure, setSure] = useState(false);
+  return (
+    <div className="field leave">
+      <span style={{ fontWeight: 700 }}>This tablet</span>
+      {!sure ? (
+        <button className="btn btn-sm" onClick={() => setSure(true)}>
+          Leave this board
+        </button>
+      ) : (
+        <>
+          <span className="hint">The tablet will stop opening this bed's board. Messages already sent are kept.</span>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                forgetBed();
+                go("/");
+              }}
+            >
+              Yes, leave the board
+            </button>
+            <button className="btn btn-sm" onClick={() => setSure(false)}>
+              Stay
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

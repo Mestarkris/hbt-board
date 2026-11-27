@@ -178,6 +178,25 @@ button { cursor: pointer; }
 .role .join { display: flex; gap: 0.5rem; }
 .role .join .input { min-width: 0; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; }
 
+.role-actions { display: grid; gap: 0.5rem; }
+
+/* Home page, on a tablet that belongs to a bed: one big way back to the patient's board. */
+.back-to-bed {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.75rem 1.25rem;
+  margin-bottom: 1.5rem; padding: 1rem 1.25rem;
+  background: var(--card); border: 3px solid var(--amber); border-radius: var(--r-tile);
+}
+.back-to-bed .text { display: grid; gap: 0.2rem; }
+.back-to-bed .text strong { font-size: 1.3rem; }
+.back-to-bed .text span { color: var(--ink-2); }
+.back-to-bed .btn-call { min-height: 4rem; padding-inline: 1.6em; font-size: 1.25rem; }
+.back-to-bed .forget { grid-column: 2 / -1; justify-self: end; }
+@media (max-width: 640px) {
+  .back-to-bed { grid-template-columns: auto 1fr; }
+  .back-to-bed .btn-call { grid-column: 1 / -1; }
+  .back-to-bed .forget { grid-column: 1 / -1; justify-self: center; }
+}
+
 .how { margin-top: 2.5rem; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
 .how li { list-style: none; border-top: 3px solid var(--ink); padding-top: 0.8rem; }
 .how li p { color: var(--ink-2); margin-top: 0.35rem; }
@@ -355,7 +374,7 @@ button { cursor: pointer; }
 
 /* settings drawer */
 .drawer { position: fixed; inset: 0; z-index: 45; background: rgba(15, 22, 38, 0.55); display: flex; justify-content: flex-end; }
-.drawer-panel { width: min(26rem, 100%); background: var(--paper); height: 100%; overflow: auto; padding: 1.1rem; display: grid; gap: 1.1rem; align-content: start; }
+.drawer-panel { width: min(26rem, 100%); background: var(--paper); height: 100%; overflow: auto; padding: 1.1rem; display: grid; gap: 1.1rem; align-content: start; grid-auto-rows: max-content; }
 .seg { display: flex; border: 2px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
 .seg button { flex: 1; min-height: 3rem; border: 0; background: var(--card); font-weight: 700; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }

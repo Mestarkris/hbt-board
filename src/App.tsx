@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useOnline, usePrefs, useRoute } from "./lib/device";
+import { launchedAsApp, rememberedBed, useOnline, usePrefs, useRoute } from "./lib/device";
 import { ensureUser, refreshSettings } from "./lib/firebase";
 import { normaliseCode } from "./lib/store";
 import { Bedside } from "./screens/Bedside";
@@ -7,6 +7,12 @@ import { FamilyView } from "./screens/FamilyView";
 import { Home } from "./screens/Home";
 import { Setup } from "./screens/Setup";
 import { Station } from "./screens/Station";
+
+// The home-screen icon opens "/". On a tablet that belongs to a bed, that means the patient's board.
+if (!location.hash.replace(/^#\/?/, "") && launchedAsApp()) {
+  const bed = rememberedBed();
+  if (bed) history.replaceState(null, "", `#/bed/${bed.code}`);
+}
 
 export function App() {
   const [section, param] = useRoute();

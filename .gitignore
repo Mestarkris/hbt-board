@@ -6,3 +6,4 @@ dev-dist
 .firebase
 *.log
 public/mediapipe/wasm
+*.tsbuildinfo

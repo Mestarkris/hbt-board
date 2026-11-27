@@ -19,14 +19,22 @@ export function LogoMark({ size = 40 }: { size?: number }) {
   );
 }
 
-export function Logo({ sub = true }: { sub?: boolean }) {
-  return (
-    <a className="logo" href="#/" aria-label="HBT Board home">
+export function Logo({ sub = true, link = true }: { sub?: boolean; link?: boolean }) {
+  const inner = (
+    <>
       <LogoMark size={38} />
       <span className="word">
         HBT Board{sub && <span> · bedside talk</span>}
       </span>
+    </>
+  );
+  // On the bedside board the logo is not a link: a stray tap must not take the patient away.
+  return link ? (
+    <a className="logo" href="#/" aria-label="HBT Board home">
+      {inner}
     </a>
+  ) : (
+    <span className="logo">{inner}</span>
   );
 }
 
@@ -89,13 +97,17 @@ export function SettingsDrawer({
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Focus the first button once when the drawer opens. Re-running this on every render (onClose
+  // is a new function each time) yanked focus and scroll back to the top mid-tap.
   useEffect(() => {
     if (!open) return;
     ref.current?.querySelector<HTMLElement>("button")?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="drawer" onClick={onClose} data-no-hold>

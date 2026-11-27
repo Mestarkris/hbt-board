@@ -209,3 +209,43 @@ export function useRoute(): string[] {
 export function go(path: string): void {
   location.hash = path.startsWith("/") ? path : `/${path}`;
 }
+
+// ---------- This tablet's bed ----------
+// A bedside tablet remembers which board it belongs to, so a patient who ends up on the home page
+// (a stray tap, the home-screen icon, someone browsing away) gets one big button back to it.
+
+export type BedMemory = { code: string; label: string };
+const BED_KEY = "hbt:bed";
+
+export function rememberBed(code: string, label: string): void {
+  try {
+    localStorage.setItem(BED_KEY, JSON.stringify({ code, label } satisfies BedMemory));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function rememberedBed(): BedMemory | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(BED_KEY) || "null") as BedMemory | null;
+    return v && typeof v.code === "string" && v.code.length === 6 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function forgetBed(code?: string): void {
+  try {
+    if (!code || rememberedBed()?.code === code) localStorage.removeItem(BED_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Opened from the home-screen icon (installed app) rather than a browser tab. */
+export function launchedAsApp(): boolean {
+  return (
+    (typeof matchMedia === "function" && matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches) ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
