@@ -5,6 +5,7 @@ import { normaliseCode } from "./lib/store";
 import { Bedside } from "./screens/Bedside";
 import { FamilyView } from "./screens/FamilyView";
 import { Home } from "./screens/Home";
+import { PrintCard } from "./screens/PrintCard";
 import { Setup } from "./screens/Setup";
 import { Station } from "./screens/Station";
 
@@ -42,6 +43,8 @@ export function App() {
         <Bedside code={code} />
       ) : section === "station" ? (
         <Station add={code} />
+      ) : section === "card" && code ? (
+        <PrintCard code={code} />
       ) : section === "family" && code ? (
         <FamilyView code={code} />
       ) : (

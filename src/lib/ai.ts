@@ -9,6 +9,8 @@ import {
 import { composeOffline } from "./compose-offline";
 import { currentSettings, firebaseApp, firebaseEnabled } from "./firebase";
 import { lang } from "./languages";
+import { safetyCheck } from "./safety";
+import type { AIInfo } from "./store";
 import type { Tile } from "./vocabulary";
 
 /** Where a piece of AI work actually ran. Shown to staff as a small badge on every message. */
@@ -29,8 +31,11 @@ export interface Phrasing {
 export interface ComposeResult {
   options: Phrasing[];
   urgent: boolean;
+  /** Set when the tablet's own safety check (not the AI) marked it urgent. */
+  urgentWhy?: string;
   source: AISource;
   route: Route;
+  ai?: AIInfo;
 }
 
 // ---------- Routing: the heart of the hybrid design ----------
@@ -150,13 +155,19 @@ async function generate(route: Route, langs: string[], json: boolean, prompt: st
   const s = currentSettings();
   const withTimeout = <T,>(p: Promise<T>, ms: number) =>
     Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("AI timed out")), ms))]);
+  const t0 = performance.now();
+  const done = (res: Awaited<ReturnType<GenerativeModel["generateContent"]>>, cloudModel: string) => {
+    const src = sourceOf(res.response.inferenceSource, route);
+    const info: AIInfo = { ms: Math.round(performance.now() - t0), model: src === "on_device" ? "Gemini Nano, built into Chrome" : cloudModel };
+    return Object.assign(res, { info });
+  };
   try {
-    return await withTimeout(model(route, langs, json).generateContent(prompt), s.ai_timeout_s * 1000);
+    return done(await withTimeout(model(route, langs, json).generateContent(prompt), s.ai_timeout_s * 1000), s.cloud_model);
   } catch (e) {
     const fallback = s.cloud_fallback_model;
     if (!fallback || fallback === s.cloud_model) throw e;
     console.warn(`[HBT] ${s.cloud_model} failed, retrying on ${fallback}`, e);
-    return await withTimeout(model(route, langs, json, fallback).generateContent(prompt), s.ai_timeout_s * 1000);
+    return done(await withTimeout(model(route, langs, json, fallback).generateContent(prompt), s.ai_timeout_s * 1000), fallback);
   }
 }
 
@@ -169,12 +180,15 @@ export async function composeFromTaps(
 ): Promise<ComposeResult> {
   const langs = unique([patientLang, staffLang]);
   const route = routeFor("compose", langs);
-  const urgentByRule = taps.some((t) => t.urgent);
+  // The tablet's own safety check runs first and always counts, with or without AI.
+  const safety = safetyCheck(taps);
+  const urgentByRule = safety.urgent;
   const offline = (why?: string): ComposeResult => {
     const opts = composeOffline(taps);
     return {
       options: opts.map((o) => ({ patient: o, staff: o })),
       urgent: urgentByRule,
+      urgentWhy: safety.why,
       source: "offline",
       route: { ...route, reason: why ?? (firebaseEnabled ? "No AI reachable right now, so the taps were joined without AI" : "Demo mode: Firebase isn't connected, so the taps were joined without AI") },
     };
@@ -204,8 +218,10 @@ export async function composeFromTaps(
     return {
       options: parsed.options.slice(0, 3),
       urgent: parsed.urgent || urgentByRule,
+      urgentWhy: safety.why,
       source: sourceOf(res.response.inferenceSource, route),
       route,
+      ai: res.info,
     };
   } catch (e) {
     console.warn("[HBT] compose failed, using offline composer", e);
@@ -218,20 +234,31 @@ export async function translateReply(
   text: string,
   fromLang: string,
   toLang: string,
-): Promise<{ text: string; source: AISource; route: Route }> {
+  /** Names to keep out of the cloud: swapped for a placeholder, then put back. */
+  names: string[] = [],
+): Promise<{ text: string; source: AISource; route: Route; ai?: AIInfo }> {
   const route = routeFor("reply", unique([fromLang, toLang]));
   if (fromLang === toLang || !firebaseEnabled) {
     return { text, source: "offline", route: { ...route, reason: fromLang === toLang ? "Same language, no translation needed" : "Demo mode: shown as typed" } };
   }
+  const cloud = route.mode === InferenceMode.ONLY_IN_CLOUD || route.mode === InferenceMode.PREFER_IN_CLOUD;
+  const { masked, restore, hidden } = cloud ? redact(text, names) : { masked: text, restore: (x: string) => x, hidden: false };
   const prompt = [
     `Translate this message from a hospital nurse or family member into ${lang(toLang).name}.`,
     "Keep it warm, simple and short, as if read aloud to a tired patient. Reply with the translation only: plain text, no emoji, no markdown.",
+    hidden ? "Copy placeholders such as [P1] exactly as they are." : "",
     "",
-    text,
+    masked,
   ].join("\n");
   try {
     const res = await generate(route, unique([fromLang, toLang]), false, prompt);
-    return { text: plain(res.response.text()) || text, source: sourceOf(res.response.inferenceSource, route), route };
+    const source = sourceOf(res.response.inferenceSource, route);
+    return {
+      text: restore(plain(res.response.text())) || text,
+      source,
+      route,
+      ai: { ...res.info, redacted: hidden && source === "in_cloud" },
+    };
   } catch (e) {
     console.warn("[HBT] translate failed", e);
     return { text, source: "offline", route: { ...route, reason: "Translation unavailable offline, shown as typed" } };
@@ -272,6 +299,26 @@ export async function handoverSummary(lines: LogLine[], staffLang: string): Prom
 }
 
 // ---------- helpers ----------
+
+/** Swap names for [P1], [P2]… so they never leave the device; restore() puts them back. */
+export function redact(text: string, names: string[]): { masked: string; restore: (s: string) => string; hidden: boolean } {
+  const list = [...new Set(names.map((n) => n.trim()).filter((n) => n.length >= 2))];
+  let masked = text;
+  const used: [string, string][] = [];
+  list.forEach((n, i) => {
+    const re = new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
+    if (re.test(masked)) {
+      const tag = `[P${i + 1}]`;
+      masked = masked.replace(re, tag);
+      used.push([tag, n]);
+    }
+  });
+  return {
+    masked,
+    hidden: used.length > 0,
+    restore: (s) => used.reduce((acc, [tag, n]) => acc.split(tag).join(n), s),
+  };
+}
 
 /** Model text is read aloud and shown as-is, so strip markdown marks and stray emoji. */
 export function plain(raw: string): string {

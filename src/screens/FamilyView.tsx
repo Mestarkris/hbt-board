@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Family } from "../characters/Characters";
-import { DemoBadge, langLabel, Logo, SourceBadge, timeAgo, useShownSince } from "../components/common";
+import { AIDetails, DemoBadge, langLabel, Logo, timeAgo, useShownSince } from "../components/common";
 import { translateReply } from "../lib/ai";
 import { useBoard, useJoin, useMessages } from "../lib/hooks";
 import { lang } from "../lib/languages";
 import { store } from "../lib/store";
+import { TileEditor } from "../components/TileEditor";
+import { VoiceRecorder } from "../components/VoiceNote";
+import { useWardSettings } from "../lib/hooks";
 
 const KIND = ["We love you.", "I'm coming to see you today.", "Rest well. We're praying for you.", "Everyone at home is fine."];
 
@@ -17,6 +20,7 @@ export function FamilyView({ code }: { code: string }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const settings = useWardSettings();
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [msgs.length]);
@@ -47,7 +51,7 @@ export function FamilyView({ code }: { code: string }) {
     setSending(true);
     try {
       // Family write in the patient's language; the care team gets a translation.
-      const tr = await translateReply(t.trim(), board.patientLang, board.staffLang);
+      const tr = await translateReply(t.trim(), board.patientLang, board.staffLang, [board.patientName, name]);
       await store.addMessage(code, {
         author: "family",
         authorName: name.trim() || undefined,
@@ -58,6 +62,7 @@ export function FamilyView({ code }: { code: string }) {
         urgent: false,
         source: tr.source,
         routeReason: tr.route.reason,
+        ai: tr.ai,
       });
       setText((cur) => (cur.trim() === t.trim() ? "" : cur));
     } finally {
@@ -92,8 +97,9 @@ export function FamilyView({ code }: { code: string }) {
                   <strong>{m.author === "patient" ? board.patientName || "Patient" : m.authorName || (m.author === "nurse" ? "Nurse" : "Family")}</strong>
                   <span>{timeAgo(m.createdAt)}</span>
                   {m.urgent && <span className="badge badge-urgent">Urgent</span>}
-                  <SourceBadge source={m.source} />
+                  <AIDetails m={m} />
                 </div>
+                {m.audio ? <audio controls src={m.audio} className="voice-play" aria-label={t} /> : null}
                 <p className="main" lang={board.patientLang}>
                   {t}
                 </p>
@@ -103,6 +109,11 @@ export function FamilyView({ code }: { code: string }) {
           })}
           <div ref={endRef} />
         </div>
+
+        <details className="panel family-tiles" style={{ marginTop: "1rem" }}>
+          <summary>Add a tile for {board.patientName || "your relative"}</summary>
+          <TileEditor board={board} who="family" />
+        </details>
 
         <div className="panel" style={{ marginTop: "1rem" }}>
           <div className="field">
@@ -125,6 +136,28 @@ export function FamilyView({ code }: { code: string }) {
               {sending ? "Sending…" : "Send"}
             </button>
           </form>
+          <VoiceRecorder
+            maxS={settings.voice_note_max_s}
+            disabled={sending}
+            onSend={async (audio, secs) => {
+              const who = name.trim() || "Family";
+              const text = `Voice note from ${who} (${secs} s)`;
+              await store.addMessage(code, {
+                kind: "voice",
+                author: "family",
+                authorName: name.trim() || undefined,
+                original: text,
+                originalLang: "en",
+                translated: text,
+                translatedLang: "en",
+                urgent: false,
+                source: "offline",
+                routeReason: "Voice note recorded by family, no AI used",
+                audio,
+                audioS: secs,
+              });
+            }}
+          />
           <div className="quick-replies">
             {KIND.map((k) => (
               <button key={k} className="btn btn-sm" onClick={() => void send(k)} disabled={sending}>

@@ -30,6 +30,24 @@ export interface Board {
   draft?: { taps: string[]; at: number } | null;
   /** The bedside tablet's last check-in, so the station notices a flat battery or a dead tablet. */
   seen?: TabletSeen | null;
+  /** Tiles made for this patient by family or staff ("My dog Bisi", "Call Mum"). */
+  customTiles?: CustomTile[];
+  /** Shown on the bedside orientation screen: where the patient is and who is caring for them. */
+  careTeam?: CareTeam | null;
+}
+
+export interface CustomTile {
+  id: string;
+  label: string;
+  icon: string;
+  phrase: string;
+  /** Small JPEG data URL, optional. */
+  photo?: string;
+}
+
+export interface CareTeam {
+  place: string;
+  nurse: string;
 }
 
 export interface TabletSeen {
@@ -39,8 +57,31 @@ export interface TabletSeen {
   charging: boolean | null;
 }
 
+/** text: an ordinary message. question: a nurse asks, the bedside shows Yes / No / Not sure.
+ *  answer: the patient's reply to a question. voice: a family voice note. */
+export type MessageKind = "text" | "question" | "answer" | "voice";
+
+/** How a piece of AI work was done, for the "how was this written" panel. */
+export interface AIInfo {
+  ms?: number;
+  model?: string;
+  /** Names were swapped for a placeholder before the text went to the cloud. */
+  redacted?: boolean;
+}
+
 export interface Message {
   id: string;
+  kind?: MessageKind;
+  /** For an answer: the question it answers. */
+  replyTo?: string;
+  /** For a voice note: the recording as a data URL, and its length. */
+  audio?: string;
+  audioS?: number;
+  ai?: AIInfo;
+  /** Why it was marked urgent, when the tablet's own safety check decided it. */
+  urgentWhy?: string;
+  /** When a nurse first answered it (On my way or Done), for response times. */
+  respondedAt?: number;
   author: Role;
   authorName?: string;
   original: string;
@@ -66,7 +107,8 @@ export interface Store {
   updateBoard(code: string, patch: Partial<Board>): Promise<void>;
   watchMessages(code: string, cb: (m: Message[]) => void): () => void;
   addMessage(code: string, m: NewMessage): Promise<void>;
-  setStatus(code: string, id: string, status: Status): Promise<void>;
+  /** Change a message's status. The first "coming" or "done" also stamps when it was answered. */
+  setStatus(code: string, id: string, status: Status, firstResponse?: boolean): Promise<void>;
   /** Share the half-built message (tile labels) with the care team; [] clears it. */
   setDraft(code: string, taps: string[]): void;
   /** The bedside tablet checks in (about once a minute) with its battery level. */
@@ -146,8 +188,11 @@ const firestoreStore: Store = {
       createdAt: serverTimestamp(),
     });
   },
-  async setStatus(code, id, status) {
-    void updateDoc(doc(firestore(), "boards", code, "messages", id), { status });
+  async setStatus(code, id, status, firstResponse) {
+    void updateDoc(
+      doc(firestore(), "boards", code, "messages", id),
+      firstResponse ? { status, respondedAt: serverTimestamp() } : { status },
+    );
   },
   setDraft(code, taps) {
     void updateDoc(doc(firestore(), "boards", code), {
@@ -196,11 +241,18 @@ function fromBoardDoc(id: string, d: Record<string, unknown>): Board {
     createdAt: toMillis(d.createdAt),
     draft: fromDraft(d.draft),
     seen: fromSeen(d.seen),
+    customTiles: Array.isArray(d.customTiles) ? (d.customTiles as CustomTile[]) : [],
+    careTeam: d.careTeam && typeof d.careTeam === "object" ? (d.careTeam as CareTeam) : null,
   };
 }
 
 function fromMessageDoc(id: string, d: Record<string, unknown>): Message {
-  return { ...(d as unknown as Message), id, createdAt: toMillis(d.createdAt) };
+  return {
+    ...(d as unknown as Message),
+    id,
+    createdAt: toMillis(d.createdAt),
+    respondedAt: d.respondedAt ? toMillis(d.respondedAt) : undefined,
+  };
 }
 
 function stripUndefined<T extends object>(o: T): T {
@@ -274,11 +326,11 @@ const localStore: Store = {
     write(`hbt:msgs:${code}`, list.slice(-300));
     localBump(code);
   },
-  async setStatus(code, id, status) {
+  async setStatus(code, id, status, firstResponse) {
     const list = read<Message[]>(`hbt:msgs:${code}`, []);
     write(
       `hbt:msgs:${code}`,
-      list.map((m) => (m.id === id ? { ...m, status } : m)),
+      list.map((m) => (m.id === id ? { ...m, status, ...(firstResponse ? { respondedAt: Date.now() } : {}) } : m)),
     );
     localBump(code);
   },

@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Patient } from "../characters/Characters";
 import { BodyMap } from "../components/BodyMap";
-import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } from "../components/common";
-import { pressSwitch, useBlinkSwitch, useHoldToSelect, type BlinkStatus } from "../lib/access";
+import { appLink, QR } from "../components/QR";
+import { customToTile } from "../components/TileEditor";
+import { playVoice } from "../components/VoiceNote";
+import { SpellBoard } from "../components/SpellBoard";
+import { DemoBadge, fmtMs, langLabel, Logo, SettingsDrawer, SourceBadge, useScanner } from "../components/common";
+import { pressSwitch, useBlinkSwitch, useHeadPointer, useHoldToSelect, type BlinkStatus, type PointerStatus } from "../lib/access";
 import { composeFromTaps, hasBuiltInModel, warmOnDevice, type ComposeResult } from "../lib/ai";
 import { composeOffline } from "../lib/compose-offline";
+import { safetyCheck } from "../lib/safety";
 import { alarmTone, forgetBed, go, rememberBed, speak, useBattery, useOnline, usePrefs, useWakeLock } from "../lib/device";
 import { firebaseEnabled } from "../lib/firebase";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
@@ -12,7 +17,7 @@ import { RTL } from "../lib/languages";
 import { store, type Board, type Message } from "../lib/store";
 import { CATEGORIES, QUICK, type Tile } from "../lib/vocabulary";
 
-type TabId = (typeof CATEGORIES)[number]["id"] | "pain";
+type TabId = (typeof CATEGORIES)[number]["id"] | "pain" | "mine" | "spell";
 const MAX_TAPS = 6;
 
 export function Bedside({ code }: { code: string }) {
@@ -57,10 +62,23 @@ function BedsideBoard({ board }: { board: Board }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const dir = RTL.has(board.patientLang) ? "rtl" : "ltr";
 
+  // The orientation screen (see below). While it shows, scanning pauses and any switch press closes it.
+  const [orient, setOrient] = useState(false);
+  useEffect(() => {
+    if (!orient) return;
+    const close = (e: KeyboardEvent) => {
+      e.preventDefault();
+      setOrient(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [orient]);
+
   // The blink switch drives switch scanning, so it turns scanning on with it.
   const scanning = prefs.scanning || prefs.blinkSwitch;
-  useScanner(scanning && !drawer, settings.scan_interval_s * 1000, rootRef);
-  useHoldToSelect(prefs.holdToSelect && !drawer, settings.hold_to_select_ms, rootRef);
+  useScanner(scanning && !drawer && !orient, settings.scan_interval_s * 1000, rootRef);
+  useHoldToSelect(prefs.holdToSelect && !drawer && !prefs.headPointer, settings.hold_to_select_ms, rootRef);
+  const head = useHeadPointer(prefs.headPointer, 1200);
   const blink = useBlinkSwitch(prefs.blinkSwitch && !drawer, settings.blink_hold_ms, pressSwitch);
 
   // Download Gemini Nano on the first tap (Chrome requires a user gesture).
@@ -199,8 +217,10 @@ function BedsideBoard({ board }: { board: Board }) {
       translated: o.staff,
       translatedLang: board.staffLang,
       urgent: result.urgent,
+      urgentWhy: result.urgentWhy,
       source: result.source,
       routeReason: auto ? `${AUTO_REASON} (${result.route.reason.toLowerCase()})` : result.route.reason,
+      ai: result.ai,
       taps: taps.map((t) => t.label),
     });
     setSheet(null);
@@ -266,6 +286,7 @@ function BedsideBoard({ board }: { board: Board }) {
     if (sheet && !sheet.loading) return send(sheet.result, chosen, true);
     if (!taps.length) return;
     const text = composeOffline(taps)[0];
+    const safety = safetyCheck(taps);
     await store.addMessage(board.code, {
       author: "patient",
       authorName: board.patientName || undefined,
@@ -273,13 +294,14 @@ function BedsideBoard({ board }: { board: Board }) {
       originalLang: "en",
       translated: text,
       translatedLang: "en",
-      urgent: taps.some((t) => t.urgent),
+      urgent: safety.urgent,
+      urgentWhy: safety.why,
       source: "offline",
       routeReason: `${AUTO_REASON} (taps joined without AI)`,
       taps: taps.map((t) => t.label),
     });
     setTaps([]);
-    setSent({ text, urgent: taps.some((t) => t.urgent) });
+    setSent({ text, urgent: safety.urgent });
     if (prefs.speakAloud) speak(text, "en");
   }
 
@@ -396,6 +418,34 @@ function BedsideBoard({ board }: { board: Board }) {
     speak(board.staffLang.startsWith("en") ? "The tablet battery is almost flat. Please plug it in." : "", board.staffLang);
   }, [veryLowBattery, board.staffLang]);
 
+  // A yes/no question from the nurse waits on screen with three huge answer buttons.
+  const question = useMemo(() => openQuestion(messages), [messages]);
+  const [later, setLater] = useState<string | null>(null);
+  const spokenQ = useRef<string | null>(null);
+  useEffect(() => {
+    if (!question || spokenQ.current === question.id) return;
+    spokenQ.current = question.id;
+    if (prefs.speakAloud && Date.now() - question.createdAt < 60_000) speak(question.translated, board.patientLang);
+  }, [question, prefs.speakAloud, board.patientLang]);
+  async function answer(q: Message, t: Tile) {
+    if (prefs.speakAloud) speak(t.label, "en");
+    await store.addMessage(board.code, {
+      kind: "answer",
+      replyTo: q.id,
+      author: "patient",
+      authorName: board.patientName || undefined,
+      original: t.phrase,
+      originalLang: "en",
+      translated: t.phrase,
+      translatedLang: "en",
+      urgent: false,
+      source: "offline",
+      routeReason: "Answer to a yes/no question, sent instantly without AI",
+      taps: [t.label],
+    });
+    setSent({ text: t.phrase, urgent: false });
+  }
+
   // Replies from the nurse station or family, newest after the patient's last message.
   const reply = useMemo(() => latestReply(messages), [messages]);
   const spokenReply = useRef<string | null>(null);
@@ -403,10 +453,28 @@ function BedsideBoard({ board }: { board: Board }) {
     if (!reply || spokenReply.current === reply.id) return;
     const first = spokenReply.current === null;
     spokenReply.current = reply.id;
-    if (!first && prefs.speakAloud && Date.now() - reply.createdAt < 60_000) speak(reply.translated, board.patientLang);
+    if (first || Date.now() - reply.createdAt > 60_000) return;
+    if (reply.audio) playVoice(reply.audio); // a familiar voice, played as it arrives
+    else if (prefs.speakAloud) speak(reply.translated, board.patientLang);
   }, [reply, prefs.speakAloud, board.patientLang]);
 
+  // Orientation: when the board has been left alone, show the day, the time, where the patient is
+  // and who is caring for them. Calms and reorients patients at risk of ICU delirium.
+  const orientReady =
+    prefs.orientation && !taps.length && !sheet && !sent && !oneTap && countdown === null && !alarmKey && !drawer && !(question && later !== question.id);
+  // It closes on its own tap (onDone), not on finger-down, so that touch can't press a tile under it.
+  useEffect(() => {
+    if (!orientReady) setOrient(false);
+  }, [orientReady]);
+  useEffect(() => setOrient(false), [messages.length]);
+  useEffect(() => {
+    if (!orientReady || orient) return;
+    const id = window.setTimeout(() => setOrient(true), settings.orient_idle_s * 1000);
+    return () => window.clearTimeout(id);
+  }, [orientReady, orient, poke, messages.length, settings.orient_idle_s]);
+
   const cat = CATEGORIES.find((c) => c.id === tab);
+  const mine = useMemo(() => (board.customTiles ?? []).map(customToTile), [board.customTiles]);
   const urgentTapped = taps.some((t) => t.urgent);
 
   return (
@@ -443,6 +511,11 @@ function BedsideBoard({ board }: { board: Board }) {
         </div>
         <DemoBadge />
         {prefs.blinkSwitch && <BlinkIndicator status={blink.status} videoRef={blink.videoRef} />}
+        {prefs.headPointer && (
+          <button className={`blink-pill head-${head.status}`} onClick={head.recenter} title="Look straight at the screen, then press to re-centre the pointer">
+            {POINTER_TEXT[head.status]}
+          </button>
+        )}
         <button className="btn btn-sm" onClick={() => setDrawer(true)} aria-label="Display settings" data-no-hold>
           Display
         </button>
@@ -452,18 +525,50 @@ function BedsideBoard({ board }: { board: Board }) {
       </header>
 
       <main className="board-main">
-        {reply && (
+        {question && later !== question.id && (
+          <div className="question-card" role="alertdialog" aria-label="Question from your nurse" data-scan-group>
+            <p className="from">{question.authorName || "Your nurse"} asks</p>
+            <p className="q" lang={board.patientLang}>
+              {question.translated}
+            </p>
+            <div className="answers">
+              {QUICK.slice(0, 3).map((t) => (
+                <button key={t.id} className={`tile answer-${t.id}`} onClick={() => void answer(question, t)}>
+                  <span className="pict" aria-hidden="true">
+                    {t.icon}
+                  </span>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="q-actions">
+              <button className="btn btn-sm" onClick={() => speak(question.translated, board.patientLang)}>
+                Read again
+              </button>
+              <button className="btn btn-sm btn-ghost" onClick={() => setLater(question.id)}>
+                Answer later
+              </button>
+            </div>
+          </div>
+        )}
+        {reply && !(question && reply.id === question.id && later !== question.id) && (
           <div className="reply-banner" role="status" aria-live="polite">
             <span aria-hidden="true" style={{ fontSize: "1.8rem" }}>
               {reply.author === "family" ? "💛" : "🧑‍⚕️"}
             </span>
             <div className="text">
               <span className="from">{reply.author === "family" ? reply.authorName || "Your family" : reply.authorName || "Your nurse"} says</span>
-              {reply.translated}
+              {reply.audio ? `A voice message${reply.audioS ? ` (${reply.audioS} seconds)` : ""}` : reply.translated}
             </div>
-            <button className="btn btn-sm" onClick={() => speak(reply.translated, board.patientLang)}>
-              Read again
-            </button>
+            {reply.audio ? (
+              <button className="btn btn-sm btn-call" onClick={() => playVoice(reply.audio!)}>
+                Play
+              </button>
+            ) : (
+              <button className="btn btn-sm" onClick={() => speak(reply.translated, board.patientLang)}>
+                Read again
+              </button>
+            )}
           </div>
         )}
 
@@ -507,13 +612,25 @@ function BedsideBoard({ board }: { board: Board }) {
               {c.label}
             </button>
           ))}
+          <button role="tab" className="tab" aria-selected={tab === "spell"} onClick={() => setTab("spell")}>
+            Spell
+          </button>
+          {mine.length > 0 && (
+            <button role="tab" className="tab mine-tab" aria-selected={tab === "mine"} onClick={() => setTab("mine")}>
+              My tiles
+            </button>
+          )}
         </div>
 
         <section role="tabpanel" aria-label={tab === "pain" ? "Pain" : cat?.label}>
           {tab === "pain" ? (
             <BodyMap onAdd={add} />
+          ) : tab === "spell" ? (
+            <SpellBoard onAdd={add} onSpeak={(t) => speak(t, board.patientLang)} />
+          ) : tab === "mine" ? (
+            <TileGrid tiles={mine} taps={taps} onToggle={toggle} />
           ) : (
-            <TileGrid tiles={cat!.tiles} taps={taps} onToggle={toggle} />
+            <TileGrid tiles={cat?.tiles ?? []} taps={taps} onToggle={toggle} />
           )}
         </section>
       </main>
@@ -561,7 +678,10 @@ function BedsideBoard({ board }: { board: Board }) {
                 </div>
               ) : (
                 <>
-                  <p className="route-note">{sheet.result.route.reason}.</p>
+                  <p className="route-note">
+                    {sheet.result.route.reason}.{sheet.result.ai?.ms ? ` Took ${fmtMs(sheet.result.ai.ms)}.` : ""}
+                    {sheet.result.urgentWhy ? ` Marked urgent by this tablet's safety check: ${sheet.result.urgentWhy}.` : ""}
+                  </p>
                   {sheet.result.options.map((o, i) => (
                     <button
                       key={i}
@@ -650,6 +770,8 @@ function BedsideBoard({ board }: { board: Board }) {
         </div>
       )}
 
+      {orient && <Orientation board={board} wardBanner={settings.ward_banner} onDone={() => setOrient(false)} />}
+
       <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} prefs={prefs} setPrefs={setPrefs}>
         <label className="toggle">
           <span>
@@ -658,6 +780,14 @@ function BedsideBoard({ board }: { board: Board }) {
             <small>For patients who can press only one button</small>
           </span>
           <input type="checkbox" checked={prefs.scanning} onChange={(e) => setPrefs({ scanning: e.target.checked })} />
+        </label>
+        <label className="toggle">
+          <span>
+            <strong>Clock and "where am I" screen</strong>
+            <br />
+            <small>After {Math.round(settings.orient_idle_s / 60)} minutes untouched, show the day, time, place and nurse. Helps patients who wake up confused</small>
+          </span>
+          <input type="checkbox" checked={prefs.orientation} onChange={(e) => setPrefs({ orientation: e.target.checked })} />
         </label>
         <label className="toggle">
           <span>
@@ -689,17 +819,63 @@ function BedsideBoard({ board }: { board: Board }) {
             <br />
             <small>A long blink selects. Uses the front camera on this tablet only; no video is saved or sent</small>
           </span>
-          <input type="checkbox" checked={prefs.blinkSwitch} onChange={(e) => setPrefs({ blinkSwitch: e.target.checked })} />
+          <input type="checkbox" checked={prefs.blinkSwitch} onChange={(e) => setPrefs({ blinkSwitch: e.target.checked, ...(e.target.checked ? { headPointer: false } : {}) })} />
+        </label>
+        <label className="toggle">
+          <span>
+            <strong>Head pointer (beta)</strong>
+            <br />
+            <small>Move the head to move a pointer; rest it on a button for a moment to press it. Uses the front camera on this tablet only; no video is saved or sent</small>
+          </span>
+          <input type="checkbox" checked={prefs.headPointer} onChange={(e) => setPrefs({ headPointer: e.target.checked, ...(e.target.checked ? { blinkSwitch: false } : {}) })} />
         </label>
         <div className="field">
           <span style={{ fontWeight: 700 }}>Family code</span>
           <div className="code-big" style={{ fontSize: "1.8rem" }}>
             {board.code}
           </div>
-          <span className="hint">Family enter this on the HBT Board home screen to follow and send messages.</span>
+          <QR value={appLink(`/family/${board.code}`)} size={132} label="QR code for the family view" />
+          <span className="hint">Family scan the QR code, or enter the code on the HBT Board home screen, to follow and send messages.</span>
         </div>
         <LeaveBoard />
       </SettingsDrawer>
+    </div>
+  );
+}
+
+function Orientation({ board, wardBanner, onDone }: { board: Board; wardBanner: string; onDone: () => void }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const h = now.getHours();
+  const part = h < 5 ? "night" : h < 12 ? "morning" : h < 17 ? "afternoon" : h < 21 ? "evening" : "night";
+  const place = board.careTeam?.place || wardBanner || "the hospital";
+  const nurse = board.careTeam?.nurse;
+  return (
+    <div className={`orient orient-${part === "night" ? "night" : "day"}`} role="dialog" aria-label="Day, time and place" onClick={onDone}>
+      <div className="orient-card">
+        <p className="orient-part">
+          <span aria-hidden="true">{part === "night" ? "🌙" : part === "evening" ? "🌆" : "☀️"}</span> It is {part}
+        </p>
+        <p className="orient-time">{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>
+        <p className="orient-date">{now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
+        <p className="orient-line">
+          {board.patientName ? `${board.patientName}, you` : "You"} are in <strong>{place}</strong>.
+        </p>
+        {nurse && (
+          <p className="orient-line">
+            Your nurse today is <strong>{nurse}</strong>.
+          </p>
+        )}
+        <p className="orient-line">You are safe. People here are looking after you.</p>
+        {/* A real button too, so the head pointer and switch scanning users can close it. */}
+        <button className="btn btn-call orient-btn" onClick={onDone}>
+          Talk now
+        </button>
+        <p className="orient-tap">or touch anywhere</p>
+      </div>
     </div>
   );
 }
@@ -737,9 +913,9 @@ function LeaveBoard() {
   );
 }
 
-function TileGrid({ tiles, taps, onToggle }: { tiles: Tile[]; taps: Tile[]; onToggle: (t: Tile) => void }) {
+function TileGrid({ tiles, taps, onToggle }: { tiles: (Tile & { photo?: string })[]; taps: Tile[]; onToggle: (t: Tile) => void }) {
   // Split into rows of four so switch scanning moves row by row, not tile by tile.
-  const rows: Tile[][] = [];
+  const rows: (Tile & { photo?: string })[][] = [];
   for (let i = 0; i < tiles.length; i += 4) rows.push(tiles.slice(i, i + 4));
   return (
     <div className="grid">
@@ -750,9 +926,13 @@ function TileGrid({ tiles, taps, onToggle }: { tiles: Tile[]; taps: Tile[]; onTo
             return (
               <button key={t.id} className={`tile${t.urgent ? " urgent" : ""}`} aria-pressed={idx >= 0} onClick={() => onToggle(t)}>
                 {idx >= 0 && <span className="count">{idx + 1}</span>}
-                <span className="pict" aria-hidden="true">
-                  {t.icon}
-                </span>
+                {t.photo ? (
+                  <img className="photo" src={t.photo} alt="" />
+                ) : (
+                  <span className="pict" aria-hidden="true">
+                    {t.icon}
+                  </span>
+                )}
                 {t.label}
               </button>
             );
@@ -804,6 +984,16 @@ function Sent({ text, urgent, delivery, onDone }: { text: string; urgent: boolea
   );
 }
 
+/** The newest unanswered yes/no question from the last 30 minutes, if any. */
+function openQuestion(messages: Message[]): Message | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.kind === "answer") return null; // the patient has answered the latest question
+    if (m.kind === "question") return Date.now() - m.createdAt < 30 * 60_000 ? m : null;
+  }
+  return null;
+}
+
 function latestReply(messages: Message[]): Message | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
@@ -843,6 +1033,15 @@ function usePending(code: string, taps: Tile[], oneTap: Tile | null) {
 }
 
 const AUTO_REASON = "Sent automatically: the patient stopped after tapping";
+
+const POINTER_TEXT: Record<PointerStatus, string> = {
+  off: "Head pointer off",
+  loading: "Starting camera…",
+  "no-camera": "Camera blocked: allow it in the browser",
+  error: "Head pointer couldn't start",
+  "no-face": "Can't see your face",
+  tracking: "Head pointer on · press to re-centre",
+};
 
 const BLINK_TEXT: Record<BlinkStatus, string> = {
   off: "Blink switch off",

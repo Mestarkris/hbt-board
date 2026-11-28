@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Nurse } from "../characters/Characters";
 import { DemoBadge, LangSelect, Logo } from "../components/common";
+import { appLink, QR } from "../components/QR";
 import { routeFor } from "../lib/ai";
 import { go } from "../lib/device";
 import { useWardSettings } from "../lib/hooks";
@@ -119,6 +120,13 @@ export function Setup() {
                   </span>
                 ))}
               </div>
+              <div className="setup-qr">
+                <QR value={appLink(`/family/${board.code}`)} size={132} label="QR code for the family view" />
+                <p>
+                  <strong>Family can scan this</strong> to follow the patient and send messages. Print a bed card with
+                  this code for the bed rail.
+                </p>
+              </div>
               <p className="route-note">
                 Patient speaks {lang(board.patientLang).name}; the care team reads {lang(board.staffLang).name}.
               </p>
@@ -142,6 +150,9 @@ export function Setup() {
                 >
                   Copy family link
                 </button>
+                <a className="btn btn-sm" href={`#/card/${board.code}`} target="_blank" rel="noreferrer">
+                  Print bed card
+                </a>
               </div>
             </div>
             <div className="empty-state">

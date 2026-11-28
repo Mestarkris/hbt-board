@@ -148,6 +148,9 @@ export async function refreshSettings(): Promise<WardSettings> {
     tablet_quiet_s: getValue(rc, "tablet_quiet_s").asNumber() || DEFAULT_SETTINGS.tablet_quiet_s,
     battery_low: getValue(rc, "battery_low").asNumber() || DEFAULT_SETTINGS.battery_low,
     ward_banner: str("ward_banner"),
+    orient_idle_s: getValue(rc, "orient_idle_s").asNumber() || DEFAULT_SETTINGS.orient_idle_s,
+    escalate_after_s: getValue(rc, "escalate_after_s").asNumber() || DEFAULT_SETTINGS.escalate_after_s,
+    voice_note_max_s: getValue(rc, "voice_note_max_s").asNumber() || DEFAULT_SETTINGS.voice_note_max_s,
   };
   listeners.forEach((fn) => fn(settings));
   return settings;

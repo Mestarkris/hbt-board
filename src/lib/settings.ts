@@ -38,6 +38,12 @@ export interface WardSettings {
   battery_low: number;
   /** Show the hospital's own banner text on the bedside board, e.g. ward name. */
   ward_banner: string;
+  /** Seconds of no touch on an empty board before the orientation screen (day, time, place, nurse) shows. */
+  orient_idle_s: number;
+  /** Seconds an urgent call can go unanswered before the station escalates it to the charge nurse. */
+  escalate_after_s: number;
+  /** Longest family voice note, in seconds. */
+  voice_note_max_s: number;
 }
 
 export const DEFAULT_SETTINGS: WardSettings = {
@@ -69,4 +75,7 @@ export const DEFAULT_SETTINGS: WardSettings = {
   tablet_quiet_s: 180,
   battery_low: 0.2,
   ward_banner: "",
+  orient_idle_s: 120,
+  escalate_after_s: 120,
+  voice_note_max_s: 20,
 };

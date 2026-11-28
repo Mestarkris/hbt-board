@@ -26,6 +26,14 @@ service cloud.firestore {
         && (s.battery == null || (s.battery is number && s.battery >= 0 && s.battery <= 1))
         && (s.charging == null || s.charging is bool);
     }
+    // Personal tiles: up to 16, each a small map; a photo is a small JPEG data URL.
+    function validTiles(t) {
+      return t is list && t.size() <= 16;
+    }
+    function validCareTeam(c) {
+      return c == null || (c is map && c.keys().hasOnly(['place', 'nurse'])
+        && c.place is string && c.place.size() <= 80 && c.nurse is string && c.nurse.size() <= 60);
+    }
     function validRole(r) {
       return r in ['patient', 'nurse', 'family'];
     }
@@ -45,11 +53,15 @@ service cloud.firestore {
         // a member edits board details, but not the member list
         (request.auth.uid in resource.data.members
           && request.resource.data.members == resource.data.members
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang', 'draft', 'seen'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang', 'draft', 'seen', 'customTiles', 'careTeam'])
           && (!('draft' in request.resource.data.diff(resource.data).affectedKeys())
             || validDraft(request.resource.data.draft))
           && (!('seen' in request.resource.data.diff(resource.data).affectedKeys())
-            || validSeen(request.resource.data.seen)))
+            || validSeen(request.resource.data.seen))
+          && (!('customTiles' in request.resource.data.diff(resource.data).affectedKeys())
+            || validTiles(request.resource.data.customTiles))
+          && (!('careTeam' in request.resource.data.diff(resource.data).affectedKeys())
+            || validCareTeam(request.resource.data.careTeam)))
         ||
         // anyone who knows the code adds (or updates) only their own membership
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
@@ -67,10 +79,17 @@ service cloud.firestore {
           && request.resource.data.translated is string && request.resource.data.translated.size() <= 2000
           && request.resource.data.urgent is bool
           && request.resource.data.status == 'new'
-          && request.resource.data.createdAt == request.time;
+          && request.resource.data.createdAt == request.time
+          && (!('kind' in request.resource.data) || request.resource.data.kind in ['text', 'question', 'answer', 'voice'])
+          // a voice note is a short recording, kept well under the document size limit
+          && (!('audio' in request.resource.data)
+            || (request.resource.data.audio is string && request.resource.data.audio.size() <= 400000));
+        // Only the status changes, plus a one-time stamp of when a nurse first answered.
         allow update: if isMember(code)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-          && request.resource.data.status in ['new', 'seen', 'coming', 'done'];
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt'])
+          && request.resource.data.status in ['new', 'seen', 'coming', 'done']
+          && (!('respondedAt' in request.resource.data.diff(resource.data).affectedKeys())
+            || (!('respondedAt' in resource.data) && request.resource.data.respondedAt == request.time));
         allow delete: if false;
       }
     }

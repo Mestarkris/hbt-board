@@ -88,7 +88,7 @@
       "defaultValue": {
         "value": "6"
       },
-      "description": "Length of the cancellable 'Sending in\u2026' countdown.",
+      "description": "Length of the cancellable 'Sending in…' countdown.",
       "valueType": "NUMBER"
     },
     "hold_to_select_ms": {
@@ -131,6 +131,27 @@
         "value": "0.2"
       },
       "description": "Battery level (0-1) at or below which a bedside tablet that isn't charging asks to be plugged in and the station is warned.",
+      "valueType": "NUMBER"
+    },
+    "orient_idle_s": {
+      "defaultValue": {
+        "value": "120"
+      },
+      "description": "Seconds of no touch on an empty bedside board before the orientation screen (day, time, place, nurse) shows.",
+      "valueType": "NUMBER"
+    },
+    "escalate_after_s": {
+      "defaultValue": {
+        "value": "120"
+      },
+      "description": "Seconds an urgent call can go unanswered before the nurse station escalates it to the charge nurse.",
+      "valueType": "NUMBER"
+    },
+    "voice_note_max_s": {
+      "defaultValue": {
+        "value": "20"
+      },
+      "description": "Longest family voice note, in seconds.",
       "valueType": "NUMBER"
     }
   }

@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Nurse } from "../characters/Characters";
-import { DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, timeAgo, useShownSince } from "../components/common";
+import { PainTrend, painPoints, painSummary } from "../components/PainTrend";
+import { TileEditor } from "../components/TileEditor";
+import { calls, ResponseReport } from "../components/ResponseReport";
+import { downloadFhir } from "../lib/fhir";
+import { AIDetails, DemoBadge, langLabel, Logo, SettingsDrawer, SourceBadge, timeAgo, useShownSince } from "../components/common";
 import { handoverSummary, translateReply, type AISource } from "../lib/ai";
-import { chime, go, usePrefs } from "../lib/device";
+import { alarmTone, chime, go, usePrefs } from "../lib/device";
 import { useBoard, useJoin, useMessages, useWardSettings } from "../lib/hooks";
 import { lang } from "../lib/languages";
 import { normaliseCode, store, type Board, type Message, type Status } from "../lib/store";
@@ -112,6 +116,26 @@ export function Station({ add }: { add?: string }) {
   }, [beds, nurseName]);
 
   const [alerts, setAlerts] = useState<Record<string, number>>({});
+  const [report, setReport] = useState(false);
+  // Urgent calls nobody has answered in time, per bed. Shown at the top of every station; a
+  // station marked as the charge nurse's also rings until someone answers.
+  const [overdue, setOverdue] = useState<Record<string, Escalation | null>>({});
+  const [charge, setCharge] = useState(() => localStorage.getItem("hbt:charge") === "1");
+  useEffect(() => {
+    try {
+      localStorage.setItem("hbt:charge", charge ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [charge]);
+  const escalations = Object.entries(overdue).filter((e): e is [string, Escalation] => !!e[1]);
+  const ringing = charge && escalations.length > 0;
+  useEffect(() => {
+    if (!ringing) return;
+    alarmTone();
+    const id = window.setInterval(alarmTone, 15_000);
+    return () => window.clearInterval(id);
+  }, [ringing]);
 
   return (
     <>
@@ -122,10 +146,35 @@ export function Station({ add }: { add?: string }) {
           <div className="sub">{beds.length === 1 ? "1 bed" : `${beds.length} beds`}</div>
         </div>
         <DemoBadge />
+        <button className="btn btn-sm" aria-expanded={report} onClick={() => setReport((r) => !r)}>
+          Response times
+        </button>
         <button className="btn btn-sm" onClick={() => setDrawer(true)}>
           Display
         </button>
       </header>
+      {escalations.length > 0 && (
+        <div className="escalation" role="alert">
+          {escalations.map(([c, e]) => (
+            <div key={c} className="esc-row">
+              <span>
+                <strong>
+                  Escalated: {e.bed}, urgent call unanswered for {Math.floor(e.waitingS / 60)} min {e.waitingS % 60} s.
+                </strong>{" "}
+                "{e.text}"{charge ? " Charge nurse, please respond." : " The charge nurse has been alerted."}
+              </span>
+              <button className="btn btn-sm btn-primary" onClick={() => setSelected(c)}>
+                Open bed
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {report && (
+        <div className="page" style={{ paddingBottom: 0 }}>
+          <ResponseReport beds={beds} onClose={() => setReport(false)} />
+        </div>
+      )}
       <main className="page station">
         <aside>
           <form
@@ -156,6 +205,7 @@ export function Station({ add }: { add?: string }) {
                   current={selected === c}
                   onSelect={() => setSelected(c)}
                   onAlert={(n) => setAlerts((a) => (a[c] === n ? a : { ...a, [c]: n }))}
+                  onEscalate={(e) => setOverdue((o) => (sameEsc(o[c], e) ? o : { ...o, [c]: e }))}
                 />
               ))}
           </div>
@@ -191,16 +241,53 @@ export function Station({ add }: { add?: string }) {
           <label htmlFor="nname">Your name on replies</label>
           <input id="nname" className="input" value={nurseName} onChange={(e) => setNurseName(e.target.value)} placeholder="Nurse Sam" />
         </div>
+        <label className="toggle">
+          <span>
+            <strong>Charge nurse station</strong>
+            <br />
+            <small>Urgent calls left unanswered ring here with a loud alarm until someone answers</small>
+          </span>
+          <input type="checkbox" checked={charge} onChange={(e) => setCharge(e.target.checked)} />
+        </label>
       </SettingsDrawer>
     </>
   );
 }
 
-function BedCard({ code, current, onSelect, onAlert }: { code: string; current: boolean; onSelect: () => void; onAlert: (n: number) => void }) {
+interface Escalation {
+  bed: string;
+  text: string;
+  waitingS: number;
+}
+const sameEsc = (a: Escalation | null | undefined, b: Escalation | null) =>
+  (!a && !b) || (!!a && !!b && a.bed === b.bed && a.text === b.text && a.waitingS === b.waitingS);
+
+function BedCard({
+  code,
+  current,
+  onSelect,
+  onAlert,
+  onEscalate,
+}: {
+  code: string;
+  current: boolean;
+  onSelect: () => void;
+  onAlert: (n: number) => void;
+  onEscalate: (e: Escalation | null) => void;
+}) {
   const joined = useJoin(code, "nurse");
   const { board } = useBoard(joined === "ok" ? code : undefined);
   const msgs = useMessages(joined === "ok" ? code : undefined);
-  const open = msgs.filter((m) => m.author === "patient" && m.urgent && m.status !== "done" && m.status !== "coming");
+  const open = calls(msgs).filter((m) => m.urgent && m.status !== "done" && m.status !== "coming");
+  const settings = useWardSettings();
+  const now = useNow();
+  const late = open.filter((m) => !m.pending && now - m.createdAt > settings.escalate_after_s * 1000);
+  const oldest = late[0];
+  const esc: Escalation | null = oldest
+    ? { bed: board?.bedLabel ?? code, text: oldest.translated, waitingS: Math.round((now - oldest.createdAt) / 5000) * 5 }
+    : null;
+  useEffect(() => onEscalate(esc), [esc?.text, esc?.waitingS, esc?.bed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onEscalate(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const last = [...msgs].reverse().find((m) => m.author === "patient");
   const draft = useDraft(board);
   // Chime once when a patient stops halfway through a message.
@@ -225,7 +312,7 @@ function BedCard({ code, current, onSelect, onAlert }: { code: string; current: 
   }, [open.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <button role="listitem" className={`bed${open.length ? " alert" : ""}${draft?.stalled ? " stalled" : ""}${quiet ? " quiet" : ""}`} aria-current={current} onClick={onSelect}>
+    <button role="listitem" className={`bed${open.length ? " alert" : ""}${esc ? " escalated" : ""}${draft?.stalled ? " stalled" : ""}${quiet ? " quiet" : ""}`} aria-current={current} onClick={onSelect}>
       <span className="top">
         <strong>{board?.bedLabel ?? (joined === "missing" ? "Unknown code" : "Loading…")}</strong>
         {open.length > 0 ? <span className="badge badge-urgent">{open.length} urgent</span> : <small>{code}</small>}
@@ -249,9 +336,16 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
   const msgs = useMessages(joined === "ok" ? code : undefined);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  // The first "On my way" or "Done" also records when the call was answered (response times).
+  function setStatus(id: string, status: Status) {
+    const m = msgs.find((x) => x.id === id);
+    void store.setStatus(code, id, status, (status === "coming" || status === "done") && !!m && !m.respondedAt);
+  }
   const [handover, setHandover] = useState<null | { loading: boolean; text?: string; source?: AISource }>(null);
   const draft = useDraft(board);
   const tablet = useTablet(board);
+  const settings = useWardSettings();
+  const [panel, setPanel] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -275,13 +369,14 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
   }
   if (!board) return <div className="thinking">Loading bed…</div>;
 
-  async function reply(t: string, status?: { id: string; status: Status }, fromBox = false) {
+  async function reply(t: string, status?: { id: string; status: Status }, fromBox = false, ask = false) {
     if (!board || !t.trim()) return;
     setSending(true);
     try {
-      if (status) void store.setStatus(code, status.id, status.status);
-      const tr = await translateReply(t.trim(), board.staffLang, board.patientLang);
+      if (status) setStatus(status.id, status.status);
+      const tr = await translateReply(t.trim(), board.staffLang, board.patientLang, [board.patientName, nurseName]);
       await store.addMessage(code, {
+        kind: ask ? "question" : "text",
         author: "nurse",
         authorName: nurseName || undefined,
         original: t.trim(),
@@ -291,6 +386,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
         urgent: false,
         source: tr.source,
         routeReason: tr.route.reason,
+        ai: tr.ai,
       });
       // Only clear the box when its own text was sent, so a quick reply never wipes a draft.
       if (fromBox) setText((cur) => (cur.trim() === t.trim() ? "" : cur));
@@ -309,6 +405,8 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
       urgent: m.urgent,
       status: m.author === "patient" ? m.status : undefined,
     }));
+    const pain = painPoints(msgs);
+    if (pain.length) lines.push({ at: new Date(), from: "Pain chart", text: `Pain scores this shift: ${painSummary(pain)}`, urgent: false, status: undefined });
     const r = await handoverSummary(lines, board.staffLang);
     setHandover({ loading: false, ...r });
   }
@@ -327,9 +425,18 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
           {tablet && <TabletNote tablet={tablet} />}
           {draft && <DraftNote draft={draft} name={board.patientName || "The patient"} />}
         </div>
-        <div style={{ display: "flex", gap: "0.5rem" }}>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           <button className="btn btn-sm" onClick={() => void makeHandover()} disabled={handover?.loading}>
             {handover?.loading ? "Writing handover…" : "Shift handover"}
+          </button>
+          <button className="btn btn-sm" aria-expanded={panel} onClick={() => setPanel((p) => !p)}>
+            Bedside board
+          </button>
+          <a className="btn btn-sm" href={`#/card/${code}`}>
+            Bed card
+          </a>
+          <button className="btn btn-sm" onClick={() => downloadFhir(board, msgs)} disabled={!msgs.length} title="Download this bed's messages and pain scores as FHIR R4 for the hospital record">
+            Export (FHIR)
           </button>
           <button className="btn btn-sm btn-ghost" onClick={onRemove}>
             Remove bed
@@ -355,6 +462,17 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
         </div>
       )}
 
+      {panel && (
+        <div className="side-panel">
+          <h3>Shown on the bedside board</h3>
+          <CareTeamForm board={board} nurseName={nurseName} />
+          <h3 style={{ marginTop: "1rem" }}>Personal tiles</h3>
+          <TileEditor board={board} msgs={msgs} who="nurse" />
+        </div>
+      )}
+
+      <PainTrend msgs={msgs} urgentLevel={settings.urgent_pain_level} />
+
       <div className="log" aria-live="polite">
         {msgs.length === 0 && (
           <div className="empty-state">
@@ -363,7 +481,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
           </div>
         )}
         {msgs.map((m) => (
-          <MessageRow key={m.id} m={m} fresh={m.createdAt > shownSince} board={board} onAct={(t, status) => void reply(t, status)} onStatus={(s) => void store.setStatus(code, m.id, s)} />
+          <MessageRow key={m.id} m={m} fresh={m.createdAt > shownSince} board={board} onAct={(t, status) => void reply(t, status)} onStatus={(s) => setStatus(m.id, s)} answer={m.kind === "question" ? msgs.find((a) => a.replyTo === m.id) : m.kind === "answer" ? msgs.find((q) => q.id === m.replyTo) : undefined} />
         ))}
         <div ref={endRef} />
       </div>
@@ -382,6 +500,15 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
         <button className="btn btn-primary" disabled={sending || !text.trim()}>
           {sending ? "Sending…" : "Send"}
         </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={sending || !text.trim()}
+          title="The bedside shows big Yes, No and Not sure buttons"
+          onClick={() => void reply(text, undefined, true, true)}
+        >
+          Ask yes/no
+        </button>
       </form>
       <div className="quick-replies">
         {QUICK_REPLIES.map((q) => (
@@ -394,13 +521,42 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
   );
 }
 
+/** Where the patient is and who their nurse is today, shown on the bedside clock screen. */
+function CareTeamForm({ board, nurseName }: { board: Board; nurseName: string }) {
+  const [place, setPlace] = useState(board.careTeam?.place ?? "");
+  const [nurse, setNurse] = useState(board.careTeam?.nurse || nurseName);
+  const [saved, setSaved] = useState(false);
+  return (
+    <form
+      className="care-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void store.updateBoard(board.code, { careTeam: { place: place.trim().slice(0, 80), nurse: nurse.trim().slice(0, 60) } }).then(() => setSaved(true));
+      }}
+    >
+      <div className="field">
+        <label htmlFor="care-place">Where the patient is</label>
+        <input id="care-place" className="input" value={place} onChange={(e) => (setPlace(e.target.value), setSaved(false))} placeholder="St Mary's Hospital, intensive care" />
+      </div>
+      <div className="field">
+        <label htmlFor="care-nurse">Their nurse today</label>
+        <input id="care-nurse" className="input" value={nurse} onChange={(e) => (setNurse(e.target.value), setSaved(false))} placeholder="Ada" />
+      </div>
+      <button className="btn btn-sm">{saved ? "Saved" : "Save"}</button>
+      <span className="hint">The bedside shows these, with the day and time, when the board has been left alone.</span>
+    </form>
+  );
+}
+
 function MessageRow({
   m,
   fresh,
   board,
   onAct,
   onStatus,
+  answer,
 }: {
+  answer?: Message;
   m: Message;
   fresh?: boolean;
   board: Board;
@@ -423,16 +579,19 @@ function MessageRow({
         <strong>{who}</strong>
         <span>{timeAgo(m.createdAt)}</span>
         {m.urgent && <span className="badge badge-urgent">Urgent</span>}
-        <SourceBadge source={m.source} />
+        <AIDetails m={m} />
         {m.routeReason.startsWith("Sent automatically") && <span className="badge badge-auto">Sent by itself</span>}
         {m.routeReason.startsWith("Danger tile") && <span className="badge badge-auto">Instant alert</span>}
         {m.routeReason.startsWith("One-tap mode") && <span className="badge badge-auto">One tap</span>}
+        {m.kind === "question" && <span className="badge badge-auto">Yes/no question</span>}
+        {m.urgentWhy && <span className="badge badge-safety" title={m.urgentWhy}>Safety check</span>}
         {m.pending && <span className="badge badge-wait">Not sent yet: waiting for internet</span>}
         {fromPatient && <span className={`status status-${m.status}`}>{statusLabel}</span>}
       </div>
       <p className="main" lang={fromPatient ? board.staffLang : undefined}>
         {staffText}
       </p>
+      {m.audio && <audio controls src={m.audio} className="voice-play" aria-label={staffText} />}
       {showOther && (
         <p className="orig" lang={fromPatient ? board.patientLang : board.patientLang}>
           {fromPatient ? `In ${langLabel(m.originalLang)}: ` : `Patient hears: `}
@@ -440,7 +599,20 @@ function MessageRow({
         </p>
       )}
       {m.taps && m.taps.length > 1 && <p className="why">Tapped: {m.taps.join(" + ")}</p>}
-      {fromPatient && m.status !== "done" && (
+      {m.urgentWhy && <p className="why">Marked urgent by the tablet's safety check: {m.urgentWhy}</p>}
+      {m.kind === "question" && (
+        <p className={`answer-line${answer ? "" : " waiting"}`}>
+          {answer ? (
+            <>
+              Answer: <strong>{answer.translated.replace(/\.$/, "")}</strong> · {Math.max(1, Math.round((answer.createdAt - m.createdAt) / 1000))} s later
+            </>
+          ) : (
+            "Waiting for the patient's answer…"
+          )}
+        </p>
+      )}
+      {m.kind === "answer" && answer && <p className="why">Answer to: {answer.original}</p>}
+      {fromPatient && m.kind !== "answer" && m.status !== "done" && (
         <div className="acts">
           {m.status !== "coming" && (
             <button className="btn btn-sm btn-call" onClick={() => onAct("A nurse is on the way.", { id: m.id, status: "coming" })}>

@@ -3,6 +3,7 @@ import type { AISource } from "../lib/ai";
 import { type Prefs } from "../lib/device";
 import { firebaseEnabled } from "../lib/firebase";
 import { LANGUAGES, lang } from "../lib/languages";
+import type { Message } from "../lib/store";
 
 export function LogoMark({ size = 40 }: { size?: number }) {
   return (
@@ -47,6 +48,40 @@ const SOURCE_LABEL: Record<AISource, string> = {
 export function SourceBadge({ source }: { source: AISource }) {
   const cls = source === "on_device" ? "badge-device" : source === "in_cloud" ? "badge-cloud" : "badge-offline";
   return <span className={`badge ${cls}`}>{SOURCE_LABEL[source]}</span>;
+}
+
+export function fmtMs(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** The source badge, which opens to say where the AI ran, how long it took and what left the
+ *  device. Makes the hybrid on-device / cloud routing visible on every message. */
+export function AIDetails({ m }: { m: Message }) {
+  const [open, setOpen] = useState(false);
+  const lines: string[] = [];
+  if (m.source === "on_device") lines.push("Written on this device. Nothing left the tablet for AI.");
+  else if (m.source === "in_cloud") lines.push("Written by the cloud model through Firebase AI Logic.");
+  else lines.push("No AI was used: the words were joined or sent as typed, on the device.");
+  if (m.ai?.model) lines.push(`Model: ${m.ai.model}.`);
+  if (m.ai?.ms) lines.push(`Took ${fmtMs(m.ai.ms)}.`);
+  if (m.ai?.redacted) lines.push("Names were replaced with placeholders before the text went to the cloud, and put back after.");
+  if (m.routeReason) lines.push(`Why: ${m.routeReason}.`);
+  if (m.urgentWhy) lines.push(`Safety check on the tablet marked it urgent: ${m.urgentWhy}.`);
+  return (
+    <span className="ai-details">
+      <button type="button" className="ai-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="How was this written?">
+        <SourceBadge source={m.source} />
+        {m.ai?.ms ? <small>{fmtMs(m.ai.ms)}</small> : null}
+      </button>
+      {open && (
+        <span className="ai-panel" role="note">
+          {lines.map((l) => (
+            <span key={l}>{l}</span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
 }
 
 export function DemoBadge() {

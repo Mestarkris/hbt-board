@@ -35,6 +35,16 @@ Existing ICU communication apps (VidaTalk, SmallTalk ICU, ICU Communication App,
 | Family left out | **Family view**: follow messages and send words of comfort from anywhere |
 | Needs Wi-Fi | **Offline-first**: on-device AI and Firestore's local cache; messages sync when the connection returns |
 | Harsh at night | **Night ward** dim theme, large and huge text, high contrast, hyper-legible type |
+| Staff can't ask the patient anything | **Nurse asks, patient answers**: a yes/no question from the station appears at the bedside with three huge Yes / No / Not sure buttons, and the answer comes back translated |
+| You can't see where the AI ran | **"How was this written?"**: every message opens to say whether it was written on the device or in the cloud, which model, how long it took, and whether names were hidden from the cloud first |
+| Pain scores lost in a chat log | **Pain chart** per body part at the station, rising or falling, also fed into the handover note |
+| Same phrases for everyone | **Personal tiles** ("Call Mum", a photo of the dog) added by family or staff, and suggestions for tap combinations the patient uses again and again |
+| Waking up confused | **Orientation screen**: after two quiet minutes the board shows the day, time, place and today's nurse |
+| Text from home feels distant | **Family voice notes**, played at the bedside in a familiar voice |
+| Urgent calls slip through | **Escalation**: an urgent call unanswered for 2 minutes goes to the top of every station and rings at the charge nurse's. **Response times** per bed and shift |
+| Patients who can spell are stuck with pictures | **Letter board** with word prediction on the tablet that learns the patient's own words |
+| Can't use hands at all | **Head pointer (beta)**: move the head to move a pointer; resting it on a button presses it |
+| Notes stuck in the app | **Export to FHIR R4**: messages as Communications, pain scores as LOINC 72514-3 Observations, ready for the hospital record. Plus a **printable bed card** with QR codes for family and staff |
 
 ## How each Firebase product is used
 
@@ -128,7 +138,8 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 ## Safety and privacy
 
 - HBT Board is a communication aid, **not a medical device**. It doesn't diagnose, and the AI is instructed never to add symptoms the patient didn't tap.
-- Urgency is flagged by fixed rules (breathing, chest pain, suction, high pain scores) as well as by the AI, so a model mistake can't hide an emergency.
+- Urgency is flagged by a safety check on the tablet (breathing, chest pain, suction, high pain scores, and risky combinations such as confusion with head pain) before any AI runs, with or without internet. The AI can add urgency but never remove it, so a model mistake can't hide an emergency.
+- Before a nurse's or family member's message goes to the cloud for translation, the patient's and sender's names are swapped for placeholders and put back afterwards.
 - No full names or hospital numbers are needed. Board codes are random and unguessable.
 - Bedside sentences stay on the device when Gemini Nano is available.
 

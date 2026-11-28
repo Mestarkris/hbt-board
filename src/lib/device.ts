@@ -138,6 +138,10 @@ export interface Prefs {
   holdToSelect: boolean;
   /** Use a long blink, seen by the tablet camera, as the scanning switch. */
   blinkSwitch: boolean;
+  /** Show the day, time, place and nurse when the board has been left alone. */
+  orientation: boolean;
+  /** Move a pointer with the head and eyes; looking at a button for a moment presses it. */
+  headPointer: boolean;
 }
 
 const DEFAULT_PREFS: Prefs = {
@@ -150,6 +154,8 @@ const DEFAULT_PREFS: Prefs = {
   oneTapSend: false,
   holdToSelect: false,
   blinkSwitch: false,
+  orientation: true,
+  headPointer: false,
 };
 
 function loadPrefs(): Prefs {
