@@ -25,7 +25,17 @@ We wanted a board that lets a weak patient say something *new* in two taps, keep
 - **A flat battery never looks like a quiet patient**: each bedside tablet checks in with its battery level every minute and keeps its screen on. A low battery is shown at the bedside and the station, and a tablet that goes silent turns its bed red at the station: "Tablet has gone quiet. Check on the patient."
 - **Hold to select** for shaky hands (stray taps are ignored), and a **blink switch** (beta) that turns a long blink, seen by the tablet camera, into the scanning switch. The camera is processed on the device only.
 - **Nurse station**: every bed on one screen, urgent calls first with a chime, *On my way* / *Mark done*, replies **translated and read aloud in the patient's language**, and an **AI shift-handover note**.
-- **Family view**: follow the conversation and send comfort from anywhere, read aloud at the bedside.
+- **Yes/no questions from the nurse**: the nurse taps *Ask yes/no*, and the bedside shows the question with huge *Yes*, *No* and *Not sure* buttons. The answer comes back to the station with how long it took.
+- **A safety check on the tablet**: risky combinations are marked urgent by fixed rules, even with no internet (chest pain with feeling sick or scared, confusion with head pain, asking for pain relief at 7/10 or more). The AI can make a message more urgent but never less.
+- **"How was this written?"**: tap any message's badge to see whether its AI ran on the device or in the cloud, which model, how long it took, and whether names were hidden before a cloud translation. Names are swapped for placeholders before text leaves the device and put back afterwards.
+- **Letter board** with word prediction that learns the patient's own words, for things no tile covers.
+- **Personal tiles**: family or nurses add tiles like *Call Mum*, with a picture or photo. The station suggests a new tile when the patient builds the same message three or more times.
+- **Orientation screen**: after two untouched minutes the bedside shows the day, time, place and today's nurse, which helps patients with ICU confusion. One tap or *Talk now* brings the board back.
+- **Head pointer** (beta): move your head to move an on-screen pointer, and rest it on a button for 1.2 seconds to press it. For patients who can't use their hands. Camera frames stay on the device.
+- **Escalation**: an urgent call nobody has answered after two minutes puts a red banner on every nurse station, and a station set as the charge nurse's sounds an alarm until someone answers.
+- **Pain chart and response times**: a small chart per body part shows whether pain is rising or falling (and feeds the handover note), and a report shows typical answer times per bed.
+- **Export to FHIR R4**: download messages and pain scores (LOINC 72514-3) in the format hospital record systems import.
+- **Family view**: follow the conversation and send comfort from anywhere, as text or a **20-second voice note** that plays at the bedside. Family scan a **QR code** on a printable **bed card** to join.
 - **16 languages**, night-ward dim mode, three text sizes, high contrast, and full offline support.
 
 ## How we built it: hybrid AI with Firebase AI Logic
@@ -43,16 +53,17 @@ Both paths return structured JSON (`responseSchema` in the cloud, `responseConst
 **Other Firebase products:**
 - **App Check** (reCAPTCHA Enterprise), **enforced** on Firebase AI Logic and Firestore, so only the genuine app can spend the Gemini quota or touch patient messages.
 - **Authentication**: anonymous sign-in, because a patient who can't speak shouldn't need a password.
-- **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, and make messages append-only.
-- **Remote Config**: change the cloud model (with an automatic fallback model when it's overloaded), which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed and ward banner, live, without a redeploy.
+- **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, make messages append-only (only their status and first-response time may change, once), and cap the size of voice notes and custom tiles.
+- **Remote Config**: change the cloud model (with an automatic fallback model when it's overloaded), which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed, the escalation and orientation timers, the voice-note length and the ward banner, live, without a redeploy.
 - **Firebase Hosting** for the installable PWA.
 
 Stack: React 19, TypeScript, Vite, vite-plugin-pwa, Firebase JS SDK 13.
 
 ## Challenges we ran into
-- **Safety first**: an AI model must never hide an emergency. Urgency comes from fixed rules (breathing, chest pain, suction, pain ≥ 8/10) as well as from the model. The prompt forbids adding symptoms the patient didn't tap, and the patient always confirms the sentence before it's sent.
+- **Safety first**: an AI model must never hide an emergency. Urgency comes from fixed rules (breathing, chest pain, suction, pain ≥ 8/10) as well as from the model. The prompt forbids adding symptoms the patient didn't tap, and the patient always confirms the sentence before it's sent. A second set of rules on the tablet catches dangerous combinations of symptoms, and the AI is only allowed to raise urgency, never lower it.
 - **Language coverage**: Gemini Nano supports a handful of languages, so the language-aware routing (driven by Remote Config) became the core of the design rather than an afterthought.
 - **Motor impairment and distress**: big touch targets weren't enough. We added switch scanning, hold to select and a blink switch, and we removed the need to confirm in an emergency: danger tiles alert instantly, and an unfinished message sends itself after a cancellable countdown.
+- **Eye gaze**: a tablet's front camera can't follow the eyes accurately enough to pick a tile, so we built a head pointer with dwell, a proven method in assistive communication, rather than ship something unreliable.
 - **Offline**: we combined on-device AI, Firestore's persistent cache and non-blocking writes, so the bedside never waits on the network.
 
 ## Accomplishments we're proud of
@@ -65,7 +76,8 @@ Hybrid AI isn't only a fallback; it's a design decision you make per task. Priva
 
 ## What's next
 - An Android build with Gemini Nano on-device through Firebase AI Logic, plus iOS with Apple Foundation Models
-- Full eye-gaze pointing using the tablet camera (the blink switch is the first step)
+- True eye-gaze pointing when the hardware allows it (the blink switch and head pointer are the first steps)
+- A live FHIR connection to hospital record systems (today it's a file export)
 - Clinician-reviewed tile sets for ICU, stroke and paediatric wards
 - A pilot with a teaching hospital ward
 
@@ -83,3 +95,6 @@ firebase-ai-logic, gemini-nano, gemini, firebase-app-check, firebase-authenticat
 3. Click **Open nurse station** (it opens in a new tab), press *On my way*, and type a reply. It appears and is read aloud on the bedside tab, translated.
 4. Set the patient language to **Yoruba** to see the automatic cloud routing.
 5. Turn off Wi-Fi and send another message. It is saved and syncs when you reconnect.
+6. At the nurse station, type *Are you cold?* in the reply box and press **Ask yes/no**. The bedside shows big Yes / No buttons; tap one and the answer appears at the station.
+7. Tap a message's **On this device** / **Cloud AI** badge to see where its AI ran and how long it took.
+8. On the bedside, open the **Spell** tab to use the letter board, or press **Display** to turn on the head pointer.
