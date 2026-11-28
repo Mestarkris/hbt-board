@@ -39,7 +39,7 @@ We wanted a board that lets a weak patient say something *new* in two taps, keep
 - **16 languages**, night-ward dim mode, three text sizes, high contrast, and full offline support.
 
 ## How we built it: hybrid AI with Firebase AI Logic
-All AI goes through **Firebase AI Logic** with hybrid inference, and a routing rule decides where each request runs:
+Built with **Claude Code** as the coding agent, with **Firebase Agent Skills** installed (we used them to audit the Firestore security rules). All AI goes through **Firebase AI Logic** with hybrid inference, and a routing rule decides where each request runs:
 
 | Task | Mode | Why |
 |---|---|---|
@@ -82,7 +82,7 @@ Hybrid AI isn't only a fallback; it's a design decision you make per task. Priva
 - A pilot with a teaching hospital ward
 
 ## Built with
-firebase-ai-logic, gemini-nano, gemini, firebase-app-check, firebase-authentication, cloud-firestore, firebase-remote-config, firebase-hosting, react, typescript, vite, pwa
+firebase-ai-logic, gemini-nano, gemini, firebase-app-check, firebase-authentication, cloud-firestore, firebase-remote-config, firebase-hosting, react, typescript, vite, pwa, claude-code, firebase-agent-skills
 
 ## Links
 - Live app: https://hbt-board-4920.web.app
