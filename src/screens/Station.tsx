@@ -239,7 +239,7 @@ export function Station({ add }: { add?: string }) {
       <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} prefs={prefs} setPrefs={setPrefs}>
         <div className="field">
           <label htmlFor="nname">Your name on replies</label>
-          <input id="nname" className="input" value={nurseName} onChange={(e) => setNurseName(e.target.value)} placeholder="Nurse Sam" />
+          <input id="nname" className="input" maxLength={60} value={nurseName} onChange={(e) => setNurseName(e.target.value)} placeholder="Nurse Sam" />
         </div>
         <label className="toggle">
           <span>
@@ -496,7 +496,7 @@ function BedLog({ code, nurseName, onRemove }: { code: string; nurseName: string
         <label className="sr-only" htmlFor="reply">
           Reply to the patient
         </label>
-        <input id="reply" className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Reply in ${lang(board.staffLang).name}. It's read aloud in ${lang(board.patientLang).name}.`} />
+        <input id="reply" className="input" maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder={`Reply in ${lang(board.staffLang).name}. It's read aloud in ${lang(board.patientLang).name}.`} />
         <button className="btn btn-primary" disabled={sending || !text.trim()}>
           {sending ? "Sending…" : "Send"}
         </button>

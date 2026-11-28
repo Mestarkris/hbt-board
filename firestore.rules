@@ -37,15 +37,53 @@ service cloud.firestore {
     function validRole(r) {
       return r in ['patient', 'nurse', 'family'];
     }
+    // The board details, checked on create AND on every update, so a valid board can't later
+    // be edited into an oversized or wrongly typed one.
+    function validDetails(d) {
+      return d.bedLabel is string && d.bedLabel.size() <= 60
+        && d.patientName is string && d.patientName.size() <= 40
+        && d.patientLang is string && d.patientLang.size() <= 12
+        && d.staffLang is string && d.staffLang.size() <= 12;
+    }
+    function optString(d, key, max) {
+      return !(key in d) || (d[key] is string && d[key].size() <= max);
+    }
+    // A message carries only the fields the app writes. respondedAt is set later, by a nurse,
+    // so it can't be faked at creation to make a response time look quick.
+    function validMessage(m) {
+      return m.keys().hasOnly(['kind', 'replyTo', 'audio', 'audioS', 'ai', 'urgentWhy', 'author',
+          'authorName', 'original', 'originalLang', 'translated', 'translatedLang', 'urgent',
+          'source', 'routeReason', 'taps', 'status', 'createdAt'])
+        && validRole(m.author)
+        && m.original is string && m.original.size() <= 2000
+        && m.translated is string && m.translated.size() <= 2000
+        && m.originalLang is string && m.originalLang.size() <= 12
+        && m.translatedLang is string && m.translatedLang.size() <= 12
+        && m.urgent is bool
+        && m.source in ['on_device', 'in_cloud', 'offline']
+        && m.routeReason is string && m.routeReason.size() <= 1000
+        && m.status == 'new'
+        && m.createdAt == request.time
+        && (!('kind' in m) || m.kind in ['text', 'question', 'answer', 'voice'])
+        && optString(m, 'authorName', 200)
+        && optString(m, 'replyTo', 64)
+        && optString(m, 'urgentWhy', 1000)
+        // a voice note is a short recording, kept well under the document size limit
+        && optString(m, 'audio', 400000)
+        && (!('audioS' in m) || (m.audioS is number && m.audioS >= 0 && m.audioS <= 120))
+        && (!('ai' in m) || (m.ai is map && m.ai.keys().hasOnly(['ms', 'model', 'redacted'])))
+        && (!('taps' in m) || (m.taps is list && m.taps.size() <= 40));
+    }
 
     match /boards/{code} {
       allow create: if signedIn()
         && code.matches('^[A-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['code', 'createdAt', 'members', 'bedLabel', 'patientName', 'patientLang', 'staffLang'])
+        && request.resource.data.code == code
+        && request.resource.data.createdAt == request.time
         && request.resource.data.members.keys().hasOnly([request.auth.uid])
         && validRole(request.resource.data.members[request.auth.uid])
-        && request.resource.data.bedLabel is string && request.resource.data.bedLabel.size() <= 60
-        && request.resource.data.patientName is string && request.resource.data.patientName.size() <= 40
-        && request.resource.data.patientLang is string && request.resource.data.staffLang is string;
+        && validDetails(request.resource.data);
 
       allow read: if signedIn() && request.auth.uid in resource.data.members;
 
@@ -54,6 +92,7 @@ service cloud.firestore {
         (request.auth.uid in resource.data.members
           && request.resource.data.members == resource.data.members
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bedLabel', 'patientName', 'patientLang', 'staffLang', 'draft', 'seen', 'customTiles', 'careTeam'])
+          && validDetails(request.resource.data)
           && (!('draft' in request.resource.data.diff(resource.data).affectedKeys())
             || validDraft(request.resource.data.draft))
           && (!('seen' in request.resource.data.diff(resource.data).affectedKeys())
@@ -73,17 +112,7 @@ service cloud.firestore {
 
       match /messages/{id} {
         allow read: if isMember(code);
-        allow create: if isMember(code)
-          && validRole(request.resource.data.author)
-          && request.resource.data.original is string && request.resource.data.original.size() <= 2000
-          && request.resource.data.translated is string && request.resource.data.translated.size() <= 2000
-          && request.resource.data.urgent is bool
-          && request.resource.data.status == 'new'
-          && request.resource.data.createdAt == request.time
-          && (!('kind' in request.resource.data) || request.resource.data.kind in ['text', 'question', 'answer', 'voice'])
-          // a voice note is a short recording, kept well under the document size limit
-          && (!('audio' in request.resource.data)
-            || (request.resource.data.audio is string && request.resource.data.audio.size() <= 400000));
+        allow create: if isMember(code) && validMessage(request.resource.data);
         // Only the status changes, plus a one-time stamp of when a nurse first answered.
         allow update: if isMember(code)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt'])

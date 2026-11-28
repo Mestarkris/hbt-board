@@ -53,7 +53,7 @@ Both paths return structured JSON (`responseSchema` in the cloud, `responseConst
 **Other Firebase products:**
 - **App Check** (reCAPTCHA Enterprise), **enforced** on Firebase AI Logic and Firestore, so only the genuine app can spend the Gemini quota or touch patient messages.
 - **Authentication**: anonymous sign-in, because a patient who can't speak shouldn't need a password.
-- **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, make messages append-only (only their status and first-response time may change, once), and cap the size of voice notes and custom tiles.
+- **Cloud Firestore**: real-time sync between bedside, nurse station and family, with a **persistent offline cache**, so a message written with no Wi-Fi is delivered when the connection returns. Security rules let only board members read, let a user add only themselves, make messages append-only (only their status and first-response time may change, once), and accept only the fields the app writes, with type and size limits. We audited them with the security-rules checklist from Firebase's agent skills and tested 19 allowed and forbidden writes against the live database.
 - **Remote Config**: change the cloud model (with an automatic fallback model when it's overloaded), which languages run on-device, the AI prompts, the urgent pain threshold, scanning speed, the escalation and orientation timers, the voice-note length and the ward banner, live, without a redeploy.
 - **Firebase Hosting** for the installable PWA.
 

@@ -118,7 +118,7 @@ export function FamilyView({ code }: { code: string }) {
         <div className="panel" style={{ marginTop: "1rem" }}>
           <div className="field">
             <label htmlFor="fname">Your name</label>
-            <input id="fname" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Mama Ngozi" />
+            <input id="fname" className="input" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="Mama Ngozi" />
           </div>
           <form
             className="composer"
@@ -131,7 +131,7 @@ export function FamilyView({ code }: { code: string }) {
             <label className="sr-only" htmlFor="ftext">
               Message
             </label>
-            <input id="ftext" className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Write in ${langLabel(board.patientLang)}`} />
+            <input id="ftext" className="input" maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder={`Write in ${langLabel(board.patientLang)}`} />
             <button className="btn btn-primary" disabled={sending || !text.trim()}>
               {sending ? "Sending…" : "Send"}
             </button>
