@@ -53,8 +53,8 @@ Existing ICU communication apps (VidaTalk, SmallTalk ICU, ICU Communication App,
 | **Firebase AI Logic (hybrid)** | All AI: composing sentences from taps, translating replies, writing handover notes. Uses `InferenceMode.PREFER_ON_DEVICE` (Gemini Nano in Chrome) with automatic cloud fallback, `ONLY_IN_CLOUD` for languages Nano doesn't handle, and `PREFER_IN_CLOUD` for whole-shift handover summaries. Structured JSON output on both paths (`responseSchema` in the cloud, `responseConstraint` on-device). |
 | **App Check** | reCAPTCHA Enterprise attestation on every AI Logic, Firestore and Remote Config call, so nobody can drain the AI quota from outside the app. |
 | **Authentication** | Anonymous sign-in: no account or password for a patient who can't speak. The anonymous uid is what security rules use to scope each board. |
-| **Cloud Firestore** | Boards and messages, synced in real time between bedside, nurse station and family. Persistent local cache keeps the bedside working offline. Security rules: only members of a board can read it; you can add only yourself; messages can't be edited or deleted. |
-| **Remote Config** | Ward settings changed live without a redeploy: cloud model name, which languages run on-device, inference mode, the AI prompts, urgent pain threshold, switch-scanning speed, auto-send and hold timings, blink length, and ward banner. |
+| **Cloud Firestore** | Boards and messages, synced in real time between bedside, nurse station and family. Persistent local cache keeps the bedside working offline. Security rules: only members of a board can read it; you can add only yourself; messages can't be deleted, and the only things that may change on one are its status and the time it was first answered, set once. Voice notes, personal tiles and the care team details have size and shape limits. |
+| **Remote Config** | Ward settings changed live without a redeploy: cloud model name, which languages run on-device, inference mode, the AI prompts, urgent pain threshold, switch-scanning speed, auto-send and hold timings, blink length, how long before an urgent call escalates, how long before the orientation screen appears, the longest voice note, and ward banner. |
 | **Hosting** | Serves the PWA. |
 
 ### The hybrid routing rule (`src/lib/ai.ts → routeFor`)
@@ -75,7 +75,7 @@ Every message records **where its AI ran** (`on_device`, `in_cloud`, `offline`, 
  Bedside tablet (patient)            Nurse station                 Family (anywhere)
  ┌─────────────────────┐           ┌──────────────────┐          ┌─────────────────┐
  │ tiles · pain map    │           │ all beds, urgent │          │ follow + send   │
- │ switch scanning     │           │ first, chime     │          │ kind messages   │
+ │ switch scanning     │           │ first, chime     │          │ text + voice    │
  │        │            │           │ reply · handover │          └────────┬────────┘
  │  Firebase AI Logic  │           └────────┬─────────┘                   │
  │  ├─ Gemini Nano ◄── on-device, private   │                              │
@@ -133,6 +133,11 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 - Nothing is lost on a refresh: a half-built message, or a one-tap message still counting down, is kept on the tablet and comes back after a refresh or restart (for 30 minutes), and the nurse station's "is writing" note always matches the screen
 - Honest when the internet is down: the bedside only says "sent" once the server has the message. Otherwise it says "Saved, but not delivered yet", shows how many messages are waiting, and they send by themselves when the connection returns. A danger message that can't get through sets off a loud alarm in the room that calls out for help every 10 seconds until it's delivered or someone taps "Help is here"
 - Never silently dead: the bedside checks in with the station every minute with its battery level and keeps its screen on. Below 20% (not charging) it asks to be plugged in, and the station shows the battery. If a tablet stops checking in for 3 minutes (flat battery, crash, knocked off the bed), its bed turns red at the station with a chime: "Tablet has gone quiet. Check on the patient." Thresholds are in Remote Config
+- Answers without building a sentence: when a nurse asks a yes/no question, the bedside shows it with three huge buttons (Yes, No, Not sure)
+- Letter board for patients who can spell: big letter rows with word prediction that learns the patient's own words (kept on the tablet only)
+- Head pointer (beta): for patients who can't use their hands. Moving the head moves a pointer, and resting it on a button for 1.2 s presses it. It uses the same on-device face tracking as the blink switch, and is a deliberate choice over webcam eye tracking, which isn't accurate enough to pick a tile
+- Orientation screen: after two minutes with no touch and nothing in progress, the board shows the day, time, place and today's nurse in big type, to help with ICU confusion. Any tap, key, switch press or the "Talk now" button brings the board back, and switch scanning pauses while it shows so nothing is pressed by accident
+- Easy to get back to: the tablet remembers its bed. The home page offers "Back to the board", an installed app opens straight to the board, and leaving takes two deliberate steps in the staff settings, so a patient can't lose the board by accident
 - `prefers-reduced-motion` respected
 
 ## Safety and privacy
@@ -142,6 +147,9 @@ On-device inference needs **desktop Chrome** with the built-in Prompt API availa
 - Before a nurse's or family member's message goes to the cloud for translation, the patient's and sender's names are swapped for placeholders and put back afterwards.
 - No full names or hospital numbers are needed. Board codes are random and unguessable.
 - Bedside sentences stay on the device when Gemini Nano is available.
+- Camera frames for the blink switch and head pointer are processed on the tablet and never stored or sent.
+- Family voice notes are short (20 s by default), stored with the board's messages, and readable only by that board's members.
+- The FHIR export is a file the care team downloads on purpose; nothing is sent to a hospital system automatically.
 
 ## Project structure
 
@@ -150,9 +158,14 @@ src/lib/ai.ts               hybrid routing + all Firebase AI Logic calls
 src/lib/firebase.ts         App Check, Anonymous Auth, Firestore cache, Remote Config
 src/lib/store.ts            Firestore data layer (and Demo-mode local store)
 src/lib/vocabulary.ts       tiles, body parts, pain → urgency rules
-src/screens/Bedside.tsx     patient board, sentence strip, suggestions, call light
-src/screens/Station.tsx     nurse station, replies, shift handover
-src/screens/FamilyView.tsx  family follow-along
+src/lib/safety.ts           on-tablet safety check for risky symptom combinations
+src/lib/access.ts           switch scanning, hold to select, blink switch, head pointer
+src/lib/fhir.ts             FHIR R4 export
+src/lib/device.ts           tablet prefs, battery check-in, remembered bed
+src/screens/Bedside.tsx     patient board, sentence strip, questions, orientation screen
+src/screens/Station.tsx     nurse station, replies, escalation, shift handover
+src/screens/FamilyView.tsx  family follow-along, voice notes
+src/components/             letter board, pain chart, tile editor, voice notes, QR codes, response times
 src/characters/             2D cast: Amara (patient), Nurse Sam, Mama Ngozi
 firestore.rules             security rules
 remoteconfig.template.json  live ward settings
